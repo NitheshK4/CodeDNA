@@ -1,4 +1,4 @@
-import { OnboardingStep } from '@/lib/types/codedna';
+import type { OnboardingStep } from '@/lib/types/codedna';
 
 export const ONBOARDING_STEPS: OnboardingStep[] = [
   {

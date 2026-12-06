@@ -1,4 +1,4 @@
-import { DecisionRecord, UndocumentedDecision } from '@/lib/types/codedna';
+import type { DecisionRecord, UndocumentedDecision } from '@/lib/types/codedna';
 
 export const SEED_DECISIONS: DecisionRecord[] = [
   {

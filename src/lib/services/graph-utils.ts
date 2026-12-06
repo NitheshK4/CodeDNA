@@ -1,4 +1,4 @@
-import { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
+import type { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
 
 export interface PathResult {
   found: boolean;

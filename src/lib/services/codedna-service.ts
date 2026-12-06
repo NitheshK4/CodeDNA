@@ -11,7 +11,7 @@ import { SEED_DECISIONS, SEED_UNDOCUMENTED_DECISIONS } from '@/lib/data/decision
 import { PRESET_ASK_RESPONSES, SUGGESTED_QUESTIONS } from '@/lib/data/ask-knowledge';
 import { computeImpactAnalysis, IMPACT_TARGETS } from '@/lib/data/impact-graph';
 import { ONBOARDING_STEPS } from '@/lib/data/onboarding';
-import {
+import type {
   AskResponse,
   ChangeType,
   CommitRecord,

@@ -1,4 +1,4 @@
-import { CommitRecord } from '@/lib/types/codedna';
+import type { CommitRecord } from '@/lib/types/codedna';
 
 export const SEED_COMMITS: CommitRecord[] = [
   {

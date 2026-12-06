@@ -1,4 +1,4 @@
-import { RepositoryMeta } from '@/lib/types/codedna';
+import type { RepositoryMeta } from '@/lib/types/codedna';
 
 export const DEMO_REPOSITORY: RepositoryMeta = {
   id: 'repo-acme-commerce-api',

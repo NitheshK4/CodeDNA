@@ -1,4 +1,4 @@
-import { AskResponse } from '@/lib/types/codedna';
+import type { AskResponse } from '@/lib/types/codedna';
 
 export const SUGGESTED_QUESTIONS: string[] = [
   'What happens if I delete validateUser()?',
