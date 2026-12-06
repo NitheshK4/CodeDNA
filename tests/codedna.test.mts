@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { SEED_DECISIONS, SEED_UNDOCUMENTED_DECISIONS } from '@/lib/data/decisions';
 import { computeImpactAnalysis, IMPACT_TARGETS } from '@/lib/data/impact-graph';
 import { SEED_GRAPH_EDGES, SEED_MODULES } from '@/lib/data/modules';
 import { codeDnaService } from '@/lib/services/codedna-service';
@@ -9,7 +10,11 @@ import {
   findDependencyPath,
   getModuleConnectionCount,
 } from '@/lib/services/graph-utils';
-import { formatImpactReportMarkdown } from '@/lib/services/report-export';
+import {
+  draftAdrFromUndocumented,
+  formatDecisionMarkdown,
+  formatImpactReportMarkdown,
+} from '@/lib/services/report-export';
 import type { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
 import { formatShortDate } from '@/lib/utils';
 
@@ -140,4 +145,15 @@ test('formatImpactReportMarkdown renders target metadata, dependents, and P0/P1 
   assert.match(md, /Risk Score:\*\* 92\/100 \(CRITICAL\)/);
   assert.match(md, /## Direct Dependents/);
   assert.match(md, /## Migration & Verification Plan/);
+});
+
+test('formatDecisionMarkdown and draftAdrFromUndocumented preserve provenance warnings', () => {
+  const adrMd = formatDecisionMarkdown(SEED_DECISIONS[0]);
+  assert.match(adrMd, /# ADR-001:/);
+  assert.match(adrMd, /## Alternatives Considered/);
+
+  const draft = draftAdrFromUndocumented(SEED_UNDOCUMENTED_DECISIONS[0], 6);
+  assert.match(draft, /# ADR-006:/);
+  assert.match(draft, /owner review required/);
+  assert.match(draft, /## Open Documentation Gap/);
 });

@@ -8,7 +8,9 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  Download,
   FileCode2,
+  FileText,
   GitCommitHorizontal,
   Scale,
   Search,
@@ -16,12 +18,18 @@ import {
   User,
 } from 'lucide-react';
 import { codeDnaService } from '@/lib/services/codedna-service';
-import { DecisionRecord, UndocumentedDecision } from '@/lib/types/codedna';
+import {
+  draftAdrFromUndocumented,
+  formatDecisionMarkdown,
+  triggerTextDownload,
+} from '@/lib/services/report-export';
+import type { DecisionRecord, UndocumentedDecision } from '@/lib/types/codedna';
 import {
   EvidenceBadge,
   SkeletonBlock,
   SurfaceCard,
 } from '@/components/ui/primitives';
+import { CopyButton } from '@/components/ui/copy-button';
 import { cn, formatShortDate } from '@/lib/utils';
 
 export function DecisionsView() {
@@ -33,6 +41,7 @@ export function DecisionsView() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const selectedId = searchParams.get('decision') ?? 'adr-001';
 
   useEffect(() => {
@@ -228,15 +237,38 @@ export function DecisionsView() {
                 <h2 className="mt-2 text-lg font-semibold text-slate-50">
                   {selectedDecision.title}
                 </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5" aria-hidden="true" />
-                    {selectedDecision.owner}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                    {formatShortDate(selectedDecision.date)}
-                  </span>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <User className="h-3.5 w-3.5" aria-hidden="true" />
+                      {selectedDecision.owner}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      {formatShortDate(selectedDecision.date)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyButton
+                      value={formatDecisionMarkdown(selectedDecision)}
+                      label="Copy Markdown"
+                      size="xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerTextDownload(
+                          `${selectedDecision.code.toLowerCase()}.md`,
+                          formatDecisionMarkdown(selectedDecision),
+                          'text/markdown;charset=utf-8'
+                        )
+                      }
+                      className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700/90 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      .md
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -377,45 +409,99 @@ export function DecisionsView() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
-            {undocumented.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col justify-between rounded-lg border border-indigo-500/25 bg-[#090c13] p-4"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] uppercase text-indigo-300">
-                      Confidence: {item.confidence}
-                    </span>
-                    <EvidenceBadge type="inferred" compact />
+            {undocumented.map((item, idx) => {
+              const draftOpen = openDraftId === item.id;
+              const draftMarkdown = draftAdrFromUndocumented(
+                item,
+                decisions.length + idx + 1
+              );
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col justify-between rounded-lg border border-indigo-500/25 bg-[#090c13] p-4"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] uppercase text-indigo-300">
+                        Confidence: {item.confidence}
+                      </span>
+                      <EvidenceBadge type="inferred" compact />
+                    </div>
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      {item.title}
+                    </h3>
+                    <p className="font-mono text-[11px] text-indigo-300/90">
+                      {item.detectedFrom}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-300">
+                      {item.observedPattern}
+                    </p>
+                    <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                      <strong>Documentation gap:</strong> {item.gapWarning}
+                    </div>
                   </div>
-                  <h3 className="text-sm font-semibold text-slate-100">
-                    {item.title}
-                  </h3>
-                  <p className="font-mono text-[11px] text-indigo-300/90">
-                    {item.detectedFrom}
-                  </p>
-                  <p className="text-xs leading-relaxed text-slate-300">
-                    {item.observedPattern}
-                  </p>
-                  <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
-                    <strong>Documentation gap:</strong> {item.gapWarning}
-                  </div>
-                </div>
 
-                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-800 pt-2.5">
-                  {item.affectedModules.slice(0, 3).map((mod) => (
-                    <Link
-                      key={mod}
-                      href={`/architecture?module=${encodeURIComponent(mod)}`}
-                      className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-indigo-400/50"
-                    >
-                      {mod}
-                    </Link>
-                  ))}
+                  <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {item.affectedModules.slice(0, 3).map((mod) => (
+                          <Link
+                            key={mod}
+                            href={`/architecture?module=${encodeURIComponent(mod)}`}
+                            className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-indigo-400/50"
+                          >
+                            {mod}
+                          </Link>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        aria-expanded={draftOpen}
+                        onClick={() => setOpenDraftId(draftOpen ? null : item.id)}
+                        className="inline-flex min-h-6 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/20"
+                      >
+                        <FileText className="h-3 w-3" aria-hidden="true" />
+                        {draftOpen ? 'Hide draft' : 'Draft ADR'}
+                      </button>
+                    </div>
+
+                    {draftOpen && (
+                      <div className="space-y-2 rounded border border-indigo-500/30 bg-[#0d121d] p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-indigo-300">
+                            Proposed ADR Markdown
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <CopyButton
+                              value={draftMarkdown}
+                              label="Copy draft"
+                              size="xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerTextDownload(
+                                  `adr-${String(decisions.length + idx + 1).padStart(3, '0')}-draft.md`,
+                                  draftMarkdown,
+                                  'text/markdown;charset=utf-8'
+                                )
+                              }
+                              className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                            >
+                              <Download className="h-3 w-3" aria-hidden="true" />
+                              .md
+                            </button>
+                          </div>
+                        </div>
+                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-slate-800 bg-[#070a10] p-2 font-mono text-[10px] text-slate-300">
+                          {draftMarkdown}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

@@ -1,4 +1,8 @@
-import type { ImpactAnalysisResult } from '@/lib/types/codedna';
+import type {
+  DecisionRecord,
+  ImpactAnalysisResult,
+  UndocumentedDecision,
+} from '@/lib/types/codedna';
 
 /**
  * Formats an ImpactAnalysisResult into a structured Markdown briefing
@@ -39,6 +43,71 @@ export function formatImpactReportMarkdown(result: ImpactAnalysisResult): string
   ];
 
   return lines.join('\n');
+}
+
+/**
+ * Formats a documented Architecture Decision Record (ADR) into clean Markdown.
+ */
+export function formatDecisionMarkdown(decision: DecisionRecord): string {
+  const lines: string[] = [
+    `# ${decision.code}: ${decision.title}`,
+    '',
+    `- **Status:** ${decision.status}`,
+    `- **Date:** ${decision.date}`,
+    `- **Owner:** ${decision.owner}`,
+    `- **Evidence Quality:** ${decision.evidenceQuality}`,
+    `- **Related Modules:** ${decision.relatedModules.map((m) => `\`${m}\``).join(', ')}`,
+    '',
+    '## Context',
+    decision.context,
+    '',
+    '## Decision & Documented Rationale',
+    decision.documentedRationale,
+    '',
+    '## Alternatives Considered',
+    ...decision.alternativesConsidered.flatMap((alt) => [
+      `### ${alt.option}`,
+      `- **Pros:** ${alt.pros}`,
+      `- **Cons:** ${alt.cons}`,
+      `- **Why rejected:** ${alt.rejectedReason}`,
+      '',
+    ]),
+    '## Consequences',
+    ...decision.consequences.map((item) => `- ${item}`),
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates an ADR draft from an inferred undocumented convention, explicitly
+ * marking inferred fields for human owner verification.
+ */
+export function draftAdrFromUndocumented(
+  item: UndocumentedDecision,
+  nextNumber = 6
+): string {
+  const code = `ADR-${String(nextNumber).padStart(3, '0')}`;
+  return [
+    `# ${code}: ${item.title}`,
+    '',
+    '- **Status:** Proposed (Drafted from CodeDNA static/history inference — owner review required)',
+    `- **Confidence:** ${item.confidence}`,
+    `- **Detected From:** ${item.detectedFrom}`,
+    `- **Affected Modules:** ${item.affectedModules.map((m) => `\`${m}\``).join(', ')}`,
+    '',
+    '## Observed Pattern',
+    item.observedPattern,
+    '',
+    '## Inferred Rationale (Verify Before Accepting)',
+    item.inferredRationale,
+    '',
+    '## Open Documentation Gap',
+    item.gapWarning,
+    '',
+    '## Related Files',
+    ...item.relatedFiles.map((file) => `- \`${file}\``),
+  ].join('\n');
 }
 
 /**
