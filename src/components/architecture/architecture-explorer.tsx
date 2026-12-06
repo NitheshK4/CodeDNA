@@ -24,6 +24,7 @@ import {
   Map as MapIcon,
   Maximize2,
   RefreshCw,
+  RotateCcw,
   Route,
   Scale,
   X,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import {
+  computeGraphMetrics,
   detectCircularDependencies,
   findDependencyPath,
 } from '@/lib/services/graph-utils';
@@ -193,6 +195,27 @@ function ArchitectureExplorerInner() {
     [visibleModules]
   );
 
+  const edgeTypeCounts = useMemo(() => {
+    const counts: Record<EdgeType, number> = {
+      imports: 0,
+      calls: 0,
+      api: 0,
+      database: 0,
+    };
+    if (!data) return counts;
+    for (const edge of data.edges) {
+      if (visibleModuleSet.has(edge.source) && visibleModuleSet.has(edge.target)) {
+        counts[edge.type] += 1;
+      }
+    }
+    return counts;
+  }, [data, visibleModuleSet]);
+
+  const graphMetrics = useMemo(() => {
+    if (!data) return {};
+    return computeGraphMetrics(data.modules, data.edges);
+  }, [data]);
+
   const activeEdges = useMemo(() => {
     if (!data) return [];
     return data.edges.filter(
@@ -202,6 +225,36 @@ function ArchitectureExplorerInner() {
         visibleModuleSet.has(e.target)
     );
   }, [data, visibleEdgeTypes, visibleModuleSet]);
+
+  const resetExplorer = useCallback(() => {
+    setSearchTerm('');
+    setRiskFilter('All');
+    setVisibleEdgeTypes({
+      imports: true,
+      calls: true,
+      api: true,
+      database: true,
+    });
+    setDepthLimit(3);
+    setPathTracingEnabled(false);
+    updateUrlParam({
+      circular: null,
+      flow: null,
+      language: null,
+      module: 'modules/checkout',
+    });
+    fitView({ padding: 0.16, duration: 250 });
+  }, [fitView, updateUrlParam]);
+
+  const hasCustomGraphState =
+    Boolean(searchTerm.trim()) ||
+    riskFilter !== 'All' ||
+    languageFilter !== 'All' ||
+    circularOnly ||
+    checkoutFlowActive ||
+    depthLimit < 3 ||
+    pathTracingEnabled ||
+    Object.values(visibleEdgeTypes).some((enabled) => !enabled);
 
   // Depth-from-selected-node BFS set
   const withinDepthSet = useMemo(() => {
@@ -491,6 +544,11 @@ function ArchitectureExplorerInner() {
               type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && visibleModules.length > 0) {
+                  updateUrlParam({ module: visibleModules[0].id });
+                }
+              }}
               placeholder="e.g. auth, checkout, redis..."
               className="mt-1.5 w-full rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
             />
@@ -569,6 +627,9 @@ function ArchitectureExplorerInner() {
                     aria-hidden="true"
                   />
                   <span className="capitalize">{edgeType}</span>
+                  <span className="ml-auto font-mono text-[10px] text-slate-400">
+                    {edgeTypeCounts[edgeType]}
+                  </span>
                 </label>
               ))}
             </div>
@@ -702,6 +763,17 @@ function ArchitectureExplorerInner() {
                 <Maximize2 className="h-3 w-3" aria-hidden="true" />
                 Fit
               </button>
+              {hasCustomGraphState && (
+                <button
+                  type="button"
+                  onClick={resetExplorer}
+                  aria-label="Reset graph filters and view"
+                  className="inline-flex items-center gap-1 rounded border border-slate-800 bg-[#111722] px-2 py-1 text-[11px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Reset
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -842,7 +914,7 @@ function ArchitectureExplorerInner() {
                 )}
               </div>
 
-              {/* Metadata & Ownership */}
+              {/* Metadata, Ownership & Coupling */}
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="rounded border border-slate-800 bg-[#0b0f16] p-2">
                   <div className="text-[10px] text-slate-400">Owner</div>
@@ -861,6 +933,22 @@ function ArchitectureExplorerInner() {
                     {selectedModule.fileCount}f · {selectedModule.commitCount90d}c/90d
                   </div>
                 </div>
+                {graphMetrics[selectedModule.id] && (
+                  <>
+                    <div className="rounded border border-slate-800 bg-[#0b0f16] p-2">
+                      <div className="text-[10px] text-slate-400">Fan-in / Fan-out</div>
+                      <div className="mt-0.5 font-mono text-slate-100">
+                        {graphMetrics[selectedModule.id].fanIn} in · {graphMetrics[selectedModule.id].fanOut} out
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-800 bg-[#0b0f16] p-2">
+                      <div className="text-[10px] text-slate-400">Instability (I)</div>
+                      <div className="mt-0.5 font-mono text-cyan-300">
+                        {graphMetrics[selectedModule.id].instability.toFixed(2)}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Imports / Outgoing & Dependents / Incoming */}
