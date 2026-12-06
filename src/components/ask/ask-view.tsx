@@ -18,14 +18,16 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { codeDnaService } from '@/lib/services/codedna-service';
+import { formatAskBriefingMarkdown } from '@/lib/services/report-export';
 import { SUGGESTED_QUESTIONS } from '@/lib/data/ask-knowledge';
-import { AskResponse } from '@/lib/types/codedna';
+import type { AskResponse, EvidenceType } from '@/lib/types/codedna';
 import {
   DemoBadge,
   EvidenceBadge,
   SkeletonBlock,
   SurfaceCard,
 } from '@/components/ui/primitives';
+import { CopyButton } from '@/components/ui/copy-button';
 import { cn } from '@/lib/utils';
 
 const RECENT_STORAGE_KEY = 'codedna:recent-queries';
@@ -37,12 +39,14 @@ export function AskView() {
   const [response, setResponse] = useState<AskResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [reasoningOpen, setReasoningOpen] = useState<boolean>(true);
+  const [provenanceFilter, setProvenanceFilter] = useState<'all' | EvidenceType>('all');
 
   const runQuery = useCallback(async (q: string) => {
     const trimmed = q.trim();
     if (!trimmed) return;
     setIsLoading(true);
     setQueryInput(trimmed);
+    setProvenanceFilter('all');
 
     setRecentQueries((prev) => {
       const next = [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 8);
@@ -112,6 +116,15 @@ export function AskView() {
     }
   };
 
+  const handleResetHistory = () => {
+    setRecentQueries(SUGGESTED_QUESTIONS);
+    try {
+      window.localStorage.removeItem(RECENT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
@@ -132,10 +145,19 @@ export function AskView() {
         {/* Left Recent Queries Rail */}
         <SurfaceCard className="p-4 lg:col-span-3 space-y-4 h-fit">
           <div>
-            <h2 className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
-              <History className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
-              Recent Queries
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                <History className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+                Recent Queries
+              </h2>
+              <button
+                type="button"
+                onClick={handleResetHistory}
+                className="font-mono text-[10px] text-slate-400 hover:text-cyan-300"
+              >
+                Reset
+              </button>
+            </div>
             <ul className="mt-2.5 space-y-1.5">
               {recentQueries.map((q) => {
                 const active = response?.query === q;
@@ -248,7 +270,12 @@ export function AskView() {
                       Grounded Conclusion
                     </h2>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyButton
+                      value={formatAskBriefingMarkdown(response)}
+                      label="Copy brief"
+                      size="xs"
+                    />
                     <span
                       className={cn(
                         'rounded border px-2 py-0.5 font-mono text-[11px] font-medium',
@@ -271,23 +298,69 @@ export function AskView() {
 
                 {/* Explicit Truthfulness Assertions */}
                 <div className="space-y-2 pt-1">
-                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                    Statement Provenance
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                      Statement Provenance
+                    </h3>
+                    <div
+                      className="flex flex-wrap items-center gap-1"
+                      role="group"
+                      aria-label="Filter statements by provenance"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'documented', label: 'Documented' },
+                          { id: 'inferred', label: 'Inferred' },
+                          { id: 'not_found', label: 'Not found' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={provenanceFilter === opt.id}
+                          onClick={() => setProvenanceFilter(opt.id)}
+                          className={cn(
+                            'rounded border px-2 py-0.5 font-mono text-[10px] transition-colors',
+                            provenanceFilter === opt.id
+                              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                              : 'border-slate-800 bg-[#0b0f16] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <ul className="space-y-2">
-                    {response.assertions.map((a, idx) => (
-                      <li
-                        key={idx}
-                        className="flex flex-col justify-between gap-2 rounded-md border border-slate-800 bg-[#0b0f16] p-3 sm:flex-row sm:items-start"
-                      >
-                        <span className="text-xs leading-relaxed text-slate-200">
-                          {a.statement}
-                        </span>
-                        <div className="shrink-0">
-                          <EvidenceBadge type={a.evidenceType} />
-                        </div>
-                      </li>
-                    ))}
+                    {(() => {
+                      const visibleAssertions = response.assertions.filter(
+                        (a) =>
+                          provenanceFilter === 'all' ||
+                          a.evidenceType === provenanceFilter
+                      );
+                      if (visibleAssertions.length === 0) {
+                        return (
+                          <li className="rounded border border-slate-800 bg-[#0b0f16] px-3 py-2 text-xs text-slate-400">
+                            No assertions in this answer have provenance &ldquo;
+                            {provenanceFilter.replace('_', ' ')}&rdquo;.
+                          </li>
+                        );
+                      }
+                      return visibleAssertions.map((a, idx) => (
+                        <li
+                          key={idx}
+                          className="flex flex-col justify-between gap-2 rounded-md border border-slate-800 bg-[#0b0f16] p-3 sm:flex-row sm:items-start"
+                        >
+                          <span className="text-xs leading-relaxed text-slate-200">
+                            {a.statement}
+                          </span>
+                          <div className="shrink-0">
+                            <EvidenceBadge type={a.evidenceType} />
+                          </div>
+                        </li>
+                      ));
+                    })()}
                   </ul>
                 </div>
 

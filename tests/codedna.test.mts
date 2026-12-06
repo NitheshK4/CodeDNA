@@ -12,6 +12,7 @@ import {
 } from '@/lib/services/graph-utils';
 import {
   draftAdrFromUndocumented,
+  formatAskBriefingMarkdown,
   formatDecisionMarkdown,
   formatImpactReportMarkdown,
 } from '@/lib/services/report-export';
@@ -156,4 +157,12 @@ test('formatDecisionMarkdown and draftAdrFromUndocumented preserve provenance wa
   assert.match(draft, /# ADR-006:/);
   assert.match(draft, /owner review required/);
   assert.match(draft, /## Open Documentation Gap/);
+});
+
+test('formatAskBriefingMarkdown formats grounded conclusion with provenance tags', async () => {
+  const answer = await codeDnaService.askCodebase('Why did we switch to JWT authentication?');
+  const md = formatAskBriefingMarkdown(answer);
+  assert.match(md, /# CodeDNA Architecture Answer:/);
+  assert.match(md, /## Statement Provenance/);
+  assert.match(md, /\[DOCUMENTED\]/);
 });

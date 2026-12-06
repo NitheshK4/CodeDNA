@@ -1,4 +1,5 @@
 import type {
+  AskResponse,
   DecisionRecord,
   ImpactAnalysisResult,
   UndocumentedDecision,
@@ -108,6 +109,34 @@ export function draftAdrFromUndocumented(
     '## Related Files',
     ...item.relatedFiles.map((file) => `- \`${file}\``),
   ].join('\n');
+}
+
+/**
+ * Formats an AskResponse into a grounded Markdown briefing preserving
+ * explicit provenance tags for every assertion.
+ */
+export function formatAskBriefingMarkdown(response: AskResponse): string {
+  const lines: string[] = [
+    `# CodeDNA Architecture Answer: ${response.query}`,
+    '',
+    `- **Confidence:** ${response.confidence}`,
+    `- **Note:** ${response.confidenceNote}`,
+    '',
+    '## Conclusion',
+    response.conclusion,
+    '',
+    '## Statement Provenance',
+    ...response.assertions.map(
+      (a) => `- [${a.evidenceType.toUpperCase()}] ${a.statement}`
+    ),
+    '',
+    `## Source Evidence (${response.evidence.length})`,
+    ...response.evidence.map(
+      (ev) => `- **${ev.title}** (\`${ev.reference}\`, ${ev.evidenceType}): ${ev.snippet}`
+    ),
+  ];
+
+  return lines.join('\n');
 }
 
 /**
