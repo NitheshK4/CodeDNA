@@ -1,0 +1,424 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  FileCode2,
+  GitCommitHorizontal,
+  Scale,
+  Search,
+  Sparkles,
+  User,
+} from 'lucide-react';
+import { codeDnaService } from '@/lib/services/codedna-service';
+import { DecisionRecord, UndocumentedDecision } from '@/lib/types/codedna';
+import {
+  EvidenceBadge,
+  SkeletonBlock,
+  SurfaceCard,
+} from '@/components/ui/primitives';
+import { cn, formatShortDate } from '@/lib/utils';
+
+export function DecisionsView() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
+  const [undocumented, setUndocumented] = useState<UndocumentedDecision[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const selectedId = searchParams.get('decision') ?? 'adr-001';
+
+  useEffect(() => {
+    let active = true;
+    codeDnaService.getDecisionsData().then((res) => {
+      if (active) {
+        setDecisions(res.decisions);
+        setUndocumented(res.undocumented);
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredDecisions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return decisions.filter((d) => {
+      if (statusFilter !== 'all' && d.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        d.code.toLowerCase().includes(q) ||
+        d.title.toLowerCase().includes(q) ||
+        d.context.toLowerCase().includes(q) ||
+        d.relatedModules.some((m) => m.toLowerCase().includes(q)) ||
+        d.owner.toLowerCase().includes(q)
+      );
+    });
+  }, [decisions, search, statusFilter]);
+
+  const selectedDecision = useMemo(() => {
+    return (
+      decisions.find((d) => d.id === selectedId) ??
+      filteredDecisions[0] ??
+      decisions[0] ??
+      null
+    );
+  }, [decisions, filteredDecisions, selectedId]);
+
+  if (loading) {
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading architecture decisions">
+        <SkeletonBlock className="h-14 w-full" />
+        <div className="grid gap-4 lg:grid-cols-12">
+          <SkeletonBlock className="h-[460px] lg:col-span-5" />
+          <SkeletonBlock className="h-[460px] lg:col-span-7" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-50">
+            Architecture Decisions
+          </h1>
+          <p className="text-xs text-slate-400">
+            Formal Architecture Decision Records (ADRs) separated clearly from code-inferred undocumented conventions.
+          </p>
+        </div>
+      </div>
+
+      {/* Search & Status Filters */}
+      <SurfaceCard className="p-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[220px] flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500"
+              aria-hidden="true"
+            />
+            <label htmlFor="adr-search" className="visually-hidden">
+              Search architecture decisions
+            </label>
+            <input
+              id="adr-search"
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Redis, JWT, inventory, modules, or owner..."
+              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5" role="group" aria-label="ADR status filter">
+            {['all', 'Accepted', 'Needs Review'].map((status) => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={statusFilter === status}
+                onClick={() => setStatusFilter(status)}
+                className={cn(
+                  'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  statusFilter === status
+                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-[#0b0f16] text-slate-300 hover:border-slate-700'
+                )}
+              >
+                {status === 'all' ? 'All ADRs' : status}
+              </button>
+            ))}
+          </div>
+        </div>
+      </SurfaceCard>
+
+      {/* ADR List + Detail Pane */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="space-y-2.5 lg:col-span-5">
+          {filteredDecisions.length === 0 ? (
+            <SurfaceCard className="p-6 text-center text-xs text-slate-400">
+              No ADRs matched &ldquo;{search}&rdquo;.
+            </SurfaceCard>
+          ) : (
+            filteredDecisions.map((adr) => {
+              const active = selectedDecision?.id === adr.id;
+              return (
+                <button
+                  key={adr.id}
+                  type="button"
+                  onClick={() => {
+                    router.replace(`/decisions?decision=${adr.id}`, { scroll: false });
+                  }}
+                  className={cn(
+                    'w-full rounded-lg border p-4 text-left transition-colors',
+                    active
+                      ? 'border-cyan-400/75 bg-cyan-500/10'
+                      : 'border-slate-800 bg-[#0f141c] hover:border-slate-700'
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-cyan-300">
+                      {adr.code}
+                    </span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium',
+                        adr.status === 'Accepted'
+                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+                          : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                      )}
+                    >
+                      {adr.status === 'Accepted' ? (
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      {adr.status}
+                    </span>
+                  </div>
+                  <h2 className="mt-1.5 text-sm font-semibold text-slate-100">
+                    {adr.title}
+                  </h2>
+                  <p className="mt-1 line-clamp-2 text-xs text-slate-400">
+                    {adr.context}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span>
+                      {adr.owner} · {formatShortDate(adr.date)}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-300">
+                      Evidence: {adr.evidenceQuality}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Selected ADR Detail */}
+        <SurfaceCard className="p-5 lg:col-span-7">
+          {selectedDecision ? (
+            <div className="space-y-5">
+              <div className="border-b border-slate-800 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Scale className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                    <span className="font-mono text-xs font-semibold text-cyan-300">
+                      {selectedDecision.code}
+                    </span>
+                    <EvidenceBadge type="documented" compact />
+                  </div>
+                  <span className="font-mono text-xs text-slate-400">
+                    Evidence quality:{' '}
+                    <strong className="text-emerald-300">
+                      {selectedDecision.evidenceQuality}
+                    </strong>
+                  </span>
+                </div>
+
+                <h2 className="mt-2 text-lg font-semibold text-slate-50">
+                  {selectedDecision.title}
+                </h2>
+                <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <User className="h-3.5 w-3.5" aria-hidden="true" />
+                    {selectedDecision.owner}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                    {formatShortDate(selectedDecision.date)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-3.5">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                    Decision Context
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                    {selectedDecision.context}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-cyan-500/25 bg-cyan-950/15 p-3.5">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-cyan-300">
+                    Documented Rationale
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-100">
+                    {selectedDecision.documentedRationale}
+                  </p>
+                </div>
+              </div>
+
+              {/* Alternatives Considered */}
+              <div>
+                <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  Alternatives Considered
+                </h3>
+                <div className="mt-2 space-y-2">
+                  {selectedDecision.alternativesConsidered.map((alt) => (
+                    <div
+                      key={alt.option}
+                      className="rounded-md border border-slate-800 bg-[#0b0f16] p-3 text-xs"
+                    >
+                      <div className="font-semibold text-slate-100">{alt.option}</div>
+                      <div className="mt-1 grid gap-2 sm:grid-cols-2 text-[11px]">
+                        <p className="text-emerald-300/90">
+                          <strong>Pros:</strong> {alt.pros}
+                        </p>
+                        <p className="text-rose-300/90">
+                          <strong>Cons:</strong> {alt.cons}
+                        </p>
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-400">
+                        <strong>Why rejected:</strong> {alt.rejectedReason}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Consequences */}
+              <div>
+                <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  Consequences & Trade-offs
+                </h3>
+                <ul className="mt-1.5 space-y-1 text-xs text-slate-300 list-disc list-inside">
+                  {selectedDecision.consequences.map((c, idx) => (
+                    <li key={idx}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Related Modules, Files & Commits */}
+              <div className="grid gap-4 border-t border-slate-800 pt-4 md:grid-cols-2">
+                <div>
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                    Related Modules & Files
+                  </h3>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {selectedDecision.relatedModules.map((mod) => (
+                      <Link
+                        key={mod}
+                        href={`/architecture?module=${encodeURIComponent(mod)}`}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-2 py-0.5 font-mono text-[11px] text-cyan-200 hover:border-cyan-500/40"
+                      >
+                        {mod}
+                        <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                      </Link>
+                    ))}
+                  </div>
+                  <ul className="mt-2 space-y-1">
+                    {selectedDecision.relatedFiles.map((f) => (
+                      <li
+                        key={f}
+                        className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400"
+                      >
+                        <FileCode2 className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                        {f}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                    Later Related Changes
+                  </h3>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {selectedDecision.laterRelatedCommits.map((sha) => (
+                      <Link
+                        key={sha}
+                        href={`/timeline?commit=${sha}`}
+                        className="inline-flex items-center gap-1 rounded border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 font-mono text-[11px] text-indigo-200 hover:bg-indigo-500/20"
+                      >
+                        <GitCommitHorizontal className="h-3 w-3" aria-hidden="true" />
+                        Commit {sha}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </SurfaceCard>
+      </div>
+
+      {/* Distinct Section: Potential Undocumented Decisions */}
+      <section id="undocumented" aria-labelledby="undocumented-heading" className="pt-2">
+        <div className="rounded-xl border border-dashed border-indigo-500/40 bg-[#0d111b] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-indigo-400" aria-hidden="true" />
+                <h2
+                  id="undocumented-heading"
+                  className="text-base font-semibold text-indigo-100"
+                >
+                  Potential Undocumented Decisions
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Conventions detected by analyzing code structure and commit patterns—these are{' '}
+                <strong className="text-indigo-200">not formal ADRs</strong> and should be verified with module owners.
+              </p>
+            </div>
+            <EvidenceBadge type="inferred" />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-3">
+            {undocumented.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-col justify-between rounded-lg border border-indigo-500/25 bg-[#090c13] p-4"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] uppercase text-indigo-300">
+                      Confidence: {item.confidence}
+                    </span>
+                    <EvidenceBadge type="inferred" compact />
+                  </div>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    {item.title}
+                  </h3>
+                  <p className="font-mono text-[11px] text-indigo-300/90">
+                    {item.detectedFrom}
+                  </p>
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    {item.observedPattern}
+                  </p>
+                  <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                    <strong>Documentation gap:</strong> {item.gapWarning}
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-800 pt-2.5">
+                  {item.affectedModules.slice(0, 3).map((mod) => (
+                    <Link
+                      key={mod}
+                      href={`/architecture?module=${encodeURIComponent(mod)}`}
+                      className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-indigo-400/50"
+                    >
+                      {mod}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
