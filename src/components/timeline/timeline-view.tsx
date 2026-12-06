@@ -25,6 +25,7 @@ import {
   SkeletonBlock,
   SurfaceCard,
 } from '@/components/ui/primitives';
+import { CopyButton } from '@/components/ui/copy-button';
 import { cn, formatShortDate } from '@/lib/utils';
 
 interface TimelinePayload {
@@ -562,6 +563,10 @@ export function TimelineView() {
                   <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-indigo-300">
                     <GitCommitHorizontal className="h-4 w-4" aria-hidden="true" />
                     <span>{selectedCommit.shortSha}</span>
+                    <CopyButton
+                      value={selectedCommit.sha}
+                      ariaLabel={`Copy full SHA for commit ${selectedCommit.shortSha}`}
+                    />
                     {selectedCommit.tag && (
                       <span className="inline-flex items-center gap-1 rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 text-[10px]">
                         <GitBranch className="h-3 w-3" aria-hidden="true" />

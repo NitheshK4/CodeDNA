@@ -54,6 +54,7 @@ import {
   SkeletonBlock,
   SurfaceCard,
 } from '@/components/ui/primitives';
+import { CopyButton } from '@/components/ui/copy-button';
 import { cn, formatShortDate } from '@/lib/utils';
 
 const nodeTypes = {
@@ -817,9 +818,15 @@ function ArchitectureExplorerInner() {
                     <span className="font-mono text-[10px] uppercase tracking-wider text-cyan-400">
                       {selectedModule.layer} layer · {selectedModule.language}
                     </span>
-                    <h2 className="mt-0.5 truncate font-mono text-sm font-semibold text-slate-50">
-                      {selectedModule.name}
-                    </h2>
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <h2 className="truncate font-mono text-sm font-semibold text-slate-50">
+                        {selectedModule.name}
+                      </h2>
+                      <CopyButton
+                        value={selectedModule.path}
+                        ariaLabel={`Copy path ${selectedModule.path}`}
+                      />
+                    </div>
                   </div>
                   <HealthBadge status={selectedModule.health} />
                 </div>

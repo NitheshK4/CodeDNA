@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Database, RotateCcw, Server, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '@/components/providers/app-context';
+import { CopyButton } from '@/components/ui/copy-button';
 import { DEMO_REPOSITORY } from '@/lib/data/repository';
 
 export function SettingsDialog() {
@@ -118,18 +119,30 @@ export function SettingsDialog() {
           </h2>
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="rounded border border-slate-800 bg-[#0b0f16] p-2.5 text-xs">
-              <div className="flex items-center gap-1.5 font-mono text-slate-200">
-                <Server className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                POST /repositories/:id/index
+              <div className="flex items-center justify-between gap-2 font-mono text-slate-200">
+                <span className="flex items-center gap-1.5">
+                  <Server className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  GET /api/health
+                </span>
+                <CopyButton
+                  value="/api/health"
+                  ariaLabel="Copy health endpoint path"
+                />
               </div>
-              <p className="mt-1 text-slate-500">Status: Simulated local runner</p>
+              <p className="mt-1 text-slate-500">Status: Live Next.js demo route</p>
             </div>
             <div className="rounded border border-slate-800 bg-[#0b0f16] p-2.5 text-xs">
-              <div className="flex items-center gap-1.5 font-mono text-slate-200">
-                <Database className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                GET /graph · POST /ask
+              <div className="flex items-center justify-between gap-2 font-mono text-slate-200">
+                <span className="flex items-center gap-1.5">
+                  <Database className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  GET /api/graph · POST /api/ask
+                </span>
+                <CopyButton
+                  value="/api/graph"
+                  ariaLabel="Copy graph endpoint path"
+                />
               </div>
-              <p className="mt-1 text-slate-500">Status: Seeded client fixtures</p>
+              <p className="mt-1 text-slate-500">Status: Live Next.js demo routes</p>
             </div>
           </div>
         </div>
