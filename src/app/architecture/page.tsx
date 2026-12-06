@@ -1,6 +1,13 @@
+import type { Metadata } from 'next';
 import React, { Suspense } from 'react';
 import { ArchitectureExplorer } from '@/components/architecture/architecture-explorer';
 import { SkeletonBlock } from '@/components/ui/primitives';
+
+export const metadata: Metadata = {
+  title: 'Architecture Explorer',
+  description:
+    'Interactive dependency graph explorer with cycle detection, path tracing, and module coupling metrics.',
+};
 
 export default function ArchitecturePage() {
   return (

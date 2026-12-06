@@ -4,7 +4,10 @@ import { AppProvider } from '@/components/providers/app-context';
 import { AppShell } from '@/components/shell/app-shell';
 
 export const metadata: Metadata = {
-  title: 'CodeDNA — Temporal Architecture Intelligence',
+  title: {
+    default: 'CodeDNA — Temporal Architecture Intelligence',
+    template: '%s | CodeDNA',
+  },
   description:
     'Software architecture memory platform for exploring module dependencies, Git architectural history, grounded codebase Q&A, and change impact.',
 };

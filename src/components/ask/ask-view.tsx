@@ -225,7 +225,10 @@ export function AskView() {
           {isLoading ? (
             <SurfaceCard className="p-5 space-y-4" aria-busy="true" aria-label="Loading answer">
               <div className="flex items-center gap-2 text-xs text-cyan-300">
-                <Sparkles className="h-4 w-4 animate-pulse" aria-hidden="true" />
+                <Sparkles
+                  className="h-4 w-4 animate-pulse motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
                 <span>Simulating hybrid retrieval (Graph + Keyword + Git history)...</span>
               </div>
               <SkeletonBlock className="h-20 w-full" />

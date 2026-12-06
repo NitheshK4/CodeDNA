@@ -94,7 +94,7 @@ export function SettingsDialog() {
           type="button"
           onClick={() => setSettingsOpen(false)}
           aria-label="Close settings"
-          className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

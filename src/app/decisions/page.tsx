@@ -1,6 +1,13 @@
+import type { Metadata } from 'next';
 import React, { Suspense } from 'react';
 import { DecisionsView } from '@/components/decisions/decisions-view';
 import { SkeletonBlock } from '@/components/ui/primitives';
+
+export const metadata: Metadata = {
+  title: 'Architecture Decisions',
+  description:
+    'Searchable Architecture Decision Records (ADRs) and inferred undocumented conventions.',
+};
 
 export default function DecisionsPage() {
   return (

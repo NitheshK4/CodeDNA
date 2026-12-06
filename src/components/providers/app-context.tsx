@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import { DEMO_REPOSITORY } from '@/lib/data/repository';
@@ -38,6 +39,8 @@ interface AppContextValue {
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
+  pauseToastTimer: (id: string) => void;
+  resumeToastTimer: (id: string) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -61,6 +64,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [reindexProgress, setReindexProgress] = useState<number>(0);
   const [showDemoBanners, setShowDemoBannersState] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   // Restore persisted UI preferences safely after hydration
   useEffect(() => {
@@ -89,18 +93,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const dismissToast = useCallback((id: string) => {
+    const activeTimer = toastTimersRef.current.get(id);
+    if (activeTimer !== undefined) {
+      window.clearTimeout(activeTimer);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const scheduleToastDismiss = useCallback(
+    (id: string, delayMs = 4200) => {
+      const existing = toastTimersRef.current.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+      const timer = window.setTimeout(() => {
+        dismissToast(id);
+      }, delayMs);
+      toastTimersRef.current.set(id, timer);
+    },
+    [dismissToast]
+  );
+
+  const pauseToastTimer = useCallback((id: string) => {
+    const existing = toastTimersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      toastTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const resumeToastTimer = useCallback(
+    (id: string) => {
+      scheduleToastDismiss(id, 2800);
+    },
+    [scheduleToastDismiss]
+  );
 
   const pushToast = useCallback(
     (toast: Omit<ToastMessage, 'id'>) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-      window.setTimeout(() => {
-        dismissToast(id);
-      }, 4200);
+      scheduleToastDismiss(id, 4200);
     },
-    [dismissToast]
+    [scheduleToastDismiss]
   );
 
   const toggleSidebarCollapsed = useCallback(() => {
@@ -209,6 +245,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toasts,
         pushToast,
         dismissToast,
+        pauseToastTimer,
+        resumeToastTimer,
       }}
     >
       {children}

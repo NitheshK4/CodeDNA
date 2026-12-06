@@ -96,6 +96,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     showDemoBanners,
     toasts,
     dismissToast,
+    pauseToastTimer,
+    resumeToastTimer,
   } = useApp();
 
   const isActive = (href: string) => {
@@ -283,7 +285,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         aria-label="Workspace sidebar"
         className={cn(
-          'hidden shrink-0 border-r border-slate-800/80 transition-[width] duration-200 lg:block',
+          'hidden shrink-0 border-r border-slate-800/80 transition-[width] duration-200 motion-reduce:transition-none lg:block',
           sidebarCollapsed ? 'w-16' : 'w-60'
         )}
       >
@@ -392,7 +394,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <RefreshCw
-                  className={cn('h-3.5 w-3.5', isReindexing && 'animate-spin')}
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    isReindexing && 'animate-spin motion-reduce:animate-none'
+                  )}
                   aria-hidden="true"
                 />
                 <span className="hidden sm:inline">
@@ -436,8 +441,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Live Toast Region */}
+      {/* Accessible Toast Notification Region */}
       <div
+        role="region"
+        aria-label="Notifications"
         aria-live="polite"
         aria-atomic="false"
         className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
@@ -445,6 +452,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            onMouseEnter={() => pauseToastTimer(toast.id)}
+            onMouseLeave={() => resumeToastTimer(toast.id)}
+            onFocus={() => pauseToastTimer(toast.id)}
+            onBlur={() => resumeToastTimer(toast.id)}
             className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border border-slate-700/80 bg-[#121822] p-3 shadow-xl"
           >
             <div className="min-w-0">
@@ -456,8 +467,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
-              aria-label="Dismiss notification"
-              className="rounded p-0.5 text-slate-400 hover:text-slate-200"
+              aria-label={`Dismiss notification: ${toast.title}`}
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
