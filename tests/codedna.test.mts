@@ -4,9 +4,12 @@ import { computeImpactAnalysis, IMPACT_TARGETS } from '@/lib/data/impact-graph';
 import { SEED_GRAPH_EDGES, SEED_MODULES } from '@/lib/data/modules';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import {
+  computeGraphMetrics,
+  detectCircularDependencies,
   findDependencyPath,
   getModuleConnectionCount,
 } from '@/lib/services/graph-utils';
+import type { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
 import { formatShortDate } from '@/lib/utils';
 
 test('findDependencyPath resolves directed path, self-path, and unreachable fallback', () => {
@@ -83,4 +86,48 @@ test('codeDnaService.getGlobalSearchIndex indexes routes, modules, symbols, ADRs
 test('formatShortDate formats valid ISO dates and passes through invalid strings', () => {
   assert.equal(formatShortDate('2026-06-15'), 'Jun 15, 2026');
   assert.equal(formatShortDate('not-a-date'), 'not-a-date');
+});
+
+test('detectCircularDependencies discovers seeded SCC cycles and arbitrary 3-node cycles', () => {
+  const seeded = detectCircularDependencies(SEED_MODULES, SEED_GRAPH_EDGES);
+  assert.equal(seeded.cycles.length, 2);
+  assert.ok(seeded.cycleModuleIds.has('modules/orders'));
+  assert.ok(seeded.cycleModuleIds.has('modules/payments'));
+  assert.ok(seeded.cycleModuleIds.has('modules/auth'));
+  assert.ok(seeded.cycleModuleIds.has('modules/users'));
+  assert.ok(seeded.cycleEdgeIds.size >= 4);
+
+  const syntheticModules: Pick<ModuleRecord, 'id'>[] = [
+    { id: 'a' },
+    { id: 'b' },
+    { id: 'c' },
+    { id: 'd' },
+  ];
+  const syntheticEdges: GraphEdge[] = [
+    { id: 'e1', source: 'a', target: 'b', type: 'imports', label: 'a->b', description: '' },
+    { id: 'e2', source: 'b', target: 'c', type: 'calls', label: 'b->c', description: '' },
+    { id: 'e3', source: 'c', target: 'a', type: 'imports', label: 'c->a', description: '' },
+    { id: 'e4', source: 'c', target: 'd', type: 'database', label: 'c->d', description: '' },
+  ];
+  const threeCycle = detectCircularDependencies(
+    syntheticModules as ModuleRecord[],
+    syntheticEdges
+  );
+  assert.equal(threeCycle.cycles.length, 1);
+  assert.deepEqual([...threeCycle.cycleModuleIds].sort(), ['a', 'b', 'c']);
+  assert.equal(threeCycle.cycleEdgeIds.has('e4'), false);
+});
+
+test('computeGraphMetrics computes fan-in, fan-out, and instability index', () => {
+  const metrics = computeGraphMetrics(SEED_MODULES, SEED_GRAPH_EDGES);
+  const dbMetrics = metrics['infrastructure/database'];
+  assert.ok(dbMetrics);
+  assert.ok(dbMetrics.fanIn > 0);
+  assert.equal(dbMetrics.fanOut, 0);
+  assert.equal(dbMetrics.instability, 0);
+
+  const apiMetrics = metrics['apps/api'];
+  assert.ok(apiMetrics);
+  assert.ok(apiMetrics.fanOut > 0);
+  assert.ok(apiMetrics.instability > 0 && apiMetrics.instability <= 1);
 });

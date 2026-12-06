@@ -32,7 +32,10 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { codeDnaService } from '@/lib/services/codedna-service';
-import { findDependencyPath } from '@/lib/services/graph-utils';
+import {
+  detectCircularDependencies,
+  findDependencyPath,
+} from '@/lib/services/graph-utils';
 import {
   CommitRecord,
   DecisionRecord,
@@ -239,13 +242,18 @@ function ArchitectureExplorerInner() {
     [pathResult]
   );
 
+  const cycleAnalysis = useMemo(
+    () => detectCircularDependencies(visibleModules, activeEdges),
+    [activeEdges, visibleModules]
+  );
+
   const flowNodes: ModuleFlowNode[] = useMemo(() => {
     return visibleModules.map((m) => {
       const pos =
         layoutMode === 'force'
           ? FORCE_POSITIONS[m.id] ?? m.position
           : m.position;
-      const inCycle = m.id === 'modules/orders' || m.id === 'modules/payments';
+      const inCycle = cycleAnalysis.cycleModuleIds.has(m.id);
       const inFlow = activeEdges.some(
         (e) => e.inCheckoutFlow && (e.source === m.id || e.target === m.id)
       );
@@ -275,6 +283,7 @@ function ArchitectureExplorerInner() {
     activeEdges,
     checkoutFlowActive,
     circularOnly,
+    cycleAnalysis.cycleModuleIds,
     layoutMode,
     pathNodeSet,
     pathResult?.found,
@@ -286,7 +295,8 @@ function ArchitectureExplorerInner() {
 
   const flowEdges: Edge[] = useMemo(() => {
     return activeEdges.map((e) => {
-      const isHighlightedCycle = circularOnly && Boolean(e.isCircular);
+      const isHighlightedCycle =
+        circularOnly && cycleAnalysis.cycleEdgeIds.has(e.id);
       const isHighlightedFlow = checkoutFlowActive && Boolean(e.inCheckoutFlow);
       const isHighlightedPath = pathTracingEnabled && pathEdgeSet.has(e.id);
 
@@ -345,6 +355,7 @@ function ArchitectureExplorerInner() {
     activeEdges,
     checkoutFlowActive,
     circularOnly,
+    cycleAnalysis.cycleEdgeIds,
     pathEdgeSet,
     pathResult?.found,
     pathTracingEnabled,
@@ -430,7 +441,7 @@ function ArchitectureExplorerInner() {
             )}
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Show circular dependencies
+            Show circular dependencies ({cycleAnalysis.cycles.length})
           </button>
 
           <button
