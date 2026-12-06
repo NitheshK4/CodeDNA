@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Database,
+  Download,
   FileCode2,
   GitBranch,
   Play,
@@ -20,6 +21,10 @@ import { useApp } from '@/components/providers/app-context';
 import { IMPACT_TARGETS } from '@/lib/data/impact-graph';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import {
+  formatImpactReportMarkdown,
+  triggerTextDownload,
+} from '@/lib/services/report-export';
+import {
   ChangeType,
   ImpactAnalysisResult,
   ImpactedComponent,
@@ -30,6 +35,7 @@ import {
   SkeletonBlock,
   SurfaceCard,
 } from '@/components/ui/primitives';
+import { CopyButton } from '@/components/ui/copy-button';
 import { cn } from '@/lib/utils';
 
 const CHANGE_TYPES: { value: ChangeType; label: string; hint: string }[] = [
@@ -103,6 +109,21 @@ export function ImpactView() {
   const currentTarget =
     IMPACT_TARGETS.find((t) => t.id === targetId) ?? IMPACT_TARGETS[0];
 
+  const handleDownloadJson = () => {
+    if (!result) return;
+    const filename = `impact-${result.target.id}-${result.changeType}.json`;
+    triggerTextDownload(
+      filename,
+      JSON.stringify(result, null, 2),
+      'application/json;charset=utf-8'
+    );
+    pushToast({
+      title: `Downloaded ${filename}`,
+      description: 'Saved structured blast-radius payload.',
+      variant: 'success',
+    });
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
@@ -114,6 +135,23 @@ export function ImpactView() {
             Deterministic dependency-graph traversal predicting blast radius, API routes, DB touchpoints, and required tests.
           </p>
         </div>
+        {result && (
+          <div className="flex flex-wrap items-center gap-2">
+            <CopyButton
+              value={formatImpactReportMarkdown(result)}
+              label="Copy Markdown report"
+              size="sm"
+            />
+            <button
+              type="button"
+              onClick={handleDownloadJson}
+              className="inline-flex min-h-6 items-center gap-1.5 rounded border border-slate-700/90 bg-[#0b0f16] px-2.5 py-1 font-mono text-xs text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Export JSON
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Controls */}

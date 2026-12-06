@@ -9,6 +9,7 @@ import {
   findDependencyPath,
   getModuleConnectionCount,
 } from '@/lib/services/graph-utils';
+import { formatImpactReportMarkdown } from '@/lib/services/report-export';
 import type { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
 import { formatShortDate } from '@/lib/utils';
 
@@ -130,4 +131,13 @@ test('computeGraphMetrics computes fan-in, fan-out, and instability index', () =
   assert.ok(apiMetrics);
   assert.ok(apiMetrics.fanOut > 0);
   assert.ok(apiMetrics.instability > 0 && apiMetrics.instability <= 1);
+});
+
+test('formatImpactReportMarkdown renders target metadata, dependents, and P0/P1 plan', () => {
+  const analysis = computeImpactAnalysis('validateUser', 'delete');
+  const md = formatImpactReportMarkdown(analysis);
+  assert.match(md, /# Blast Radius Report: validateUser\(\)/);
+  assert.match(md, /Risk Score:\*\* 92\/100 \(CRITICAL\)/);
+  assert.match(md, /## Direct Dependents/);
+  assert.match(md, /## Migration & Verification Plan/);
 });
