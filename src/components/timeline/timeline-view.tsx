@@ -13,7 +13,9 @@ import {
   History,
   MinusCircle,
   PlusCircle,
+  RotateCcw,
   Scale,
+  Search,
   ShieldCheck,
   TestTube2,
   User,
@@ -38,14 +40,17 @@ export function TimelineView() {
   const router = useRouter();
 
   const [data, setData] = useState<TimelinePayload | null>(null);
-  const [authorFilter, setAuthorFilter] = useState<string>('all');
-  const [dateFilter, setDateFilter] = useState<'all' | '2026' | '2025'>('all');
-  const [milestonesOnly, setMilestonesOnly] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [compareFromSha, setCompareFromSha] = useState<string>('c41a09e');
   const [compareToSha, setCompareToSha] = useState<string>('a74c903');
 
   const selectedSha = searchParams.get('commit') ?? 'a74c903';
   const categoryFilter = searchParams.get('category') ?? 'all';
+  const authorFilter = searchParams.get('author') ?? 'all';
+  const yearParam = searchParams.get('year');
+  const dateFilter: 'all' | '2026' | '2025' =
+    yearParam === '2026' || yearParam === '2025' ? yearParam : 'all';
+  const milestonesOnly = searchParams.get('milestones') === 'true';
   const compareMode = searchParams.get('compare') === 'true';
 
   const updateTimelineParams = (updates: Record<string, string | null>) => {
@@ -82,14 +87,53 @@ export function TimelineView() {
 
   const filteredCommits = useMemo(() => {
     if (!data) return [];
+    const q = searchQuery.trim().toLowerCase();
     return data.commits.filter((c) => {
       if (categoryFilter !== 'all' && c.category !== categoryFilter) return false;
       if (authorFilter !== 'all' && c.author !== authorFilter) return false;
       if (dateFilter !== 'all' && !c.date.startsWith(dateFilter)) return false;
       if (milestonesOnly && !c.isMilestone) return false;
+      if (q) {
+        const matches =
+          c.title.toLowerCase().includes(q) ||
+          c.message.toLowerCase().includes(q) ||
+          c.shortSha.toLowerCase().includes(q) ||
+          c.changedFiles.some((f) => f.toLowerCase().includes(q)) ||
+          c.affectedModules.some((m) => m.toLowerCase().includes(q));
+        if (!matches) return false;
+      }
       return true;
     });
-  }, [authorFilter, categoryFilter, data, dateFilter, milestonesOnly]);
+  }, [authorFilter, categoryFilter, data, dateFilter, milestonesOnly, searchQuery]);
+
+  const topTouchedModules = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const commit of filteredCommits) {
+      for (const mod of commit.affectedModules) {
+        counts.set(mod, (counts.get(mod) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+  }, [filteredCommits]);
+
+  const hasActiveFilters =
+    categoryFilter !== 'all' ||
+    authorFilter !== 'all' ||
+    dateFilter !== 'all' ||
+    milestonesOnly ||
+    searchQuery.trim().length > 0;
+
+  const resetTimelineFilters = () => {
+    setSearchQuery('');
+    updateTimelineParams({
+      category: null,
+      author: null,
+      year: null,
+      milestones: null,
+    });
+  };
 
   const selectedCommit = useMemo(() => {
     if (!data) return null;
@@ -416,8 +460,26 @@ export function TimelineView() {
       )}
 
       {/* Filter Bar + Vertical Timeline + Detail Pane */}
-      <SurfaceCard className="p-3.5">
+      <SurfaceCard className="p-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[210px] flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500"
+              aria-hidden="true"
+            />
+            <label htmlFor="tl-search" className="visually-hidden">
+              Search commits, files, or modules
+            </label>
+            <input
+              id="tl-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search commits, SHA, file, or module..."
+              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+            />
+          </div>
+
           <div>
             <label htmlFor="tl-category" className="visually-hidden">
               Category
@@ -448,7 +510,11 @@ export function TimelineView() {
             <select
               id="tl-author"
               value={authorFilter}
-              onChange={(e) => setAuthorFilter(e.target.value)}
+              onChange={(e) =>
+                updateTimelineParams({
+                  author: e.target.value === 'all' ? null : e.target.value,
+                })
+              }
               className="rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-200"
             >
               <option value="all">All authors</option>
@@ -467,7 +533,11 @@ export function TimelineView() {
             <select
               id="tl-date"
               value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value as 'all' | '2026' | '2025')}
+              onChange={(e) =>
+                updateTimelineParams({
+                  year: e.target.value === 'all' ? null : e.target.value,
+                })
+              }
               className="rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-200"
             >
               <option value="all">All dates (2025–2026)</option>
@@ -480,11 +550,58 @@ export function TimelineView() {
             <input
               type="checkbox"
               checked={milestonesOnly}
-              onChange={(e) => setMilestonesOnly(e.target.checked)}
+              onChange={(e) =>
+                updateTimelineParams({
+                  milestones: e.target.checked ? 'true' : null,
+                })
+              }
               className="h-3.5 w-3.5 rounded accent-indigo-400"
             />
             Auth milestones only
           </label>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetTimelineFilters}
+              className="inline-flex min-h-6 items-center gap-1 rounded-md border border-slate-700 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Reset
+            </button>
+          )}
+        </div>
+
+        {/* Churn Summary Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 font-mono">
+            <span>
+              Showing <strong className="text-slate-200">{filteredCommits.length}</strong> of{' '}
+              {data.commits.length} commits
+            </span>
+            <span>
+              Milestones:{' '}
+              <strong className="text-indigo-300">
+                {filteredCommits.filter((c) => c.isMilestone).length}
+              </strong>
+            </span>
+          </div>
+          {topTouchedModules.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                Top churn:
+              </span>
+              {topTouchedModules.map(([mod, count]) => (
+                <Link
+                  key={mod}
+                  href={`/architecture?module=${encodeURIComponent(mod)}`}
+                  className="rounded border border-slate-800 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:border-cyan-500/40"
+                >
+                  {mod} ({count})
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </SurfaceCard>
 
@@ -496,8 +613,18 @@ export function TimelineView() {
           </h2>
 
           {filteredCommits.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-400">
-              No seeded commits match the selected filters.
+            <div className="py-10 text-center space-y-2 text-xs text-slate-400">
+              <p>No seeded commits match the selected filters.</p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetTimelineFilters}
+                  className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Clear all filters
+                </button>
+              )}
             </div>
           ) : (
             <ol className="relative mt-4 space-y-3 border-l border-slate-800 pl-4">
