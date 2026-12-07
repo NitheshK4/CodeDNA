@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Calendar,
   FileCode2,
@@ -35,60 +36,107 @@ interface TimelinePayload {
   decisions: DecisionRecord[];
 }
 
+const VALID_CATEGORIES = new Set([
+  'all',
+  'auth',
+  'cache',
+  'orders',
+  'payments',
+  'api',
+  'database',
+  'reliability',
+]);
+
 export function TimelineView() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
   const [data, setData] = useState<TimelinePayload | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [compareFromSha, setCompareFromSha] = useState<string>('c41a09e');
-  const [compareToSha, setCompareToSha] = useState<string>('a74c903');
 
   const selectedSha = searchParams.get('commit') ?? 'a74c903';
-  const categoryFilter = searchParams.get('category') ?? 'all';
-  const authorFilter = searchParams.get('author') ?? 'all';
+  const rawCategory = searchParams.get('category') ?? 'all';
+  const categoryFilter = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'all';
+  const rawAuthor = searchParams.get('author') ?? 'all';
   const yearParam = searchParams.get('year');
   const dateFilter: 'all' | '2026' | '2025' =
     yearParam === '2026' || yearParam === '2025' ? yearParam : 'all';
   const milestonesOnly = searchParams.get('milestones') === 'true';
   const compareMode = searchParams.get('compare') === 'true';
+  const fromParam = searchParams.get('from');
+  const toParam = searchParams.get('to');
 
-  const updateTimelineParams = (updates: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams.toString());
-    Object.entries(updates).forEach(([k, v]) => {
-      if (v === null || v === '') next.delete(k);
-      else next.set(k, v);
-    });
-    const qs = next.toString();
-    router.replace(qs ? `/timeline?${qs}` : '/timeline', { scroll: false });
-  };
+  const updateTimelineParams = useCallback(
+    (updates: Record<string, string | null>) => {
+      const next = new URLSearchParams(searchParams.toString());
+      Object.entries(updates).forEach(([k, v]) => {
+        if (v === null || v === '') next.delete(k);
+        else next.set(k, v);
+      });
+      const qs = next.toString();
+      router.replace(qs ? `/timeline?${qs}` : '/timeline', { scroll: false });
+    },
+    [router, searchParams]
+  );
 
   useEffect(() => {
     let active = true;
-    codeDnaService.getTimelineData().then((res) => {
-      if (active) setData({ commits: res.commits, decisions: res.decisions });
-    });
+    codeDnaService
+      .getTimelineData()
+      .then((res) => {
+        if (active) {
+          setLoadError(null);
+          setData({ commits: res.commits, decisions: res.decisions });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load temporal commit timeline.');
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  const authMilestones = useMemo(() => {
+  const commitsNewestFirst = useMemo(() => {
     if (!data) return [];
-    return data.commits
+    return [...data.commits].sort((a, b) => b.date.localeCompare(a.date));
+  }, [data]);
+
+  const compareFromSha = useMemo(() => {
+    if (!data) return 'c41a09e';
+    if (fromParam && data.commits.some((c) => c.shortSha === fromParam)) {
+      return fromParam;
+    }
+    return 'c41a09e';
+  }, [data, fromParam]);
+
+  const compareToSha = useMemo(() => {
+    if (!data) return 'a74c903';
+    if (toParam && data.commits.some((c) => c.shortSha === toParam)) {
+      return toParam;
+    }
+    return 'a74c903';
+  }, [data, toParam]);
+
+  const authMilestones = useMemo(() => {
+    return commitsNewestFirst
       .filter((c) => c.isMilestone)
       .sort((a, b) => (a.milestoneOrder ?? 0) - (b.milestoneOrder ?? 0));
-  }, [data]);
+  }, [commitsNewestFirst]);
 
   const authors = useMemo(() => {
-    if (!data) return [];
-    return Array.from(new Set(data.commits.map((c) => c.author)));
-  }, [data]);
+    return Array.from(new Set(commitsNewestFirst.map((c) => c.author)));
+  }, [commitsNewestFirst]);
+
+  const authorFilter =
+    rawAuthor === 'all' || authors.includes(rawAuthor) ? rawAuthor : 'all';
 
   const filteredCommits = useMemo(() => {
-    if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
-    return data.commits.filter((c) => {
+    return commitsNewestFirst.filter((c) => {
       if (categoryFilter !== 'all' && c.category !== categoryFilter) return false;
       if (authorFilter !== 'all' && c.author !== authorFilter) return false;
       if (dateFilter !== 'all' && !c.date.startsWith(dateFilter)) return false;
@@ -98,18 +146,20 @@ export function TimelineView() {
           c.title.toLowerCase().includes(q) ||
           c.message.toLowerCase().includes(q) ||
           c.shortSha.toLowerCase().includes(q) ||
+          c.sha.toLowerCase().includes(q) ||
           c.changedFiles.some((f) => f.toLowerCase().includes(q)) ||
           c.affectedModules.some((m) => m.toLowerCase().includes(q));
         if (!matches) return false;
       }
       return true;
     });
-  }, [authorFilter, categoryFilter, data, dateFilter, milestonesOnly, searchQuery]);
+  }, [authorFilter, categoryFilter, commitsNewestFirst, dateFilter, milestonesOnly, searchQuery]);
 
   const topTouchedModules = useMemo(() => {
     const counts = new Map<string, number>();
     for (const commit of filteredCommits) {
-      for (const mod of commit.affectedModules) {
+      for (const mod of new Set(commit.affectedModules)) {
+        if (mod === 'tests') continue;
         counts.set(mod, (counts.get(mod) ?? 0) + 1);
       }
     }
@@ -136,24 +186,26 @@ export function TimelineView() {
   };
 
   const selectedCommit = useMemo(() => {
-    if (!data) return null;
+    if (filteredCommits.length === 0) return null;
     return (
-      data.commits.find((c) => c.shortSha === selectedSha || c.sha === selectedSha) ??
-      filteredCommits[0] ??
-      data.commits[0]
+      filteredCommits.find(
+        (c) => c.shortSha === selectedSha || c.sha === selectedSha
+      ) ?? filteredCommits[0]
     );
-  }, [data, filteredCommits, selectedSha]);
+  }, [filteredCommits, selectedSha]);
 
   // Compute deterministic aggregate diff between two commits sorted chronologically
   const comparisonDiff = useMemo(() => {
-    if (!data) return null;
-    const chronological = [...data.commits].sort((a, b) =>
+    if (commitsNewestFirst.length === 0) return null;
+    const chronological = [...commitsNewestFirst].sort((a, b) =>
       a.date.localeCompare(b.date)
     );
     const fromIdx = chronological.findIndex((c) => c.shortSha === compareFromSha);
     const toIdx = chronological.findIndex((c) => c.shortSha === compareToSha);
     if (fromIdx === -1 || toIdx === -1) return null;
 
+    const isSameCommit = fromIdx === toIdx;
+    const isReversed = fromIdx > toIdx;
     const startIdx = Math.min(fromIdx, toIdx);
     const endIdx = Math.max(fromIdx, toIdx);
     const fromCommit = chronological[startIdx];
@@ -163,26 +215,52 @@ export function TimelineView() {
     const addedModules = Array.from(
       new Set(spanCommits.flatMap((c) => c.diff.addedModules))
     );
+    const addedSet = new Set(addedModules);
     const removedModules = Array.from(
       new Set(spanCommits.flatMap((c) => c.diff.removedModules))
     );
     const changedModules = Array.from(
       new Set(spanCommits.flatMap((c) => c.diff.changedModules))
-    );
-    const addedEdges = spanCommits.flatMap((c) => c.diff.addedEdges);
-    const removedEdges = spanCommits.flatMap((c) => c.diff.removedEdges);
+    ).filter((m) => !addedSet.has(m));
+
+    const addedEdgesMap = new Map<string, CommitRecord['diff']['addedEdges'][number]>();
+    const removedEdgesMap = new Map<string, CommitRecord['diff']['removedEdges'][number]>();
+    for (const c of spanCommits) {
+      for (const edge of c.diff.addedEdges) {
+        const key = `${edge.from}->${edge.to}:${edge.type}`;
+        addedEdgesMap.set(key, edge);
+      }
+      for (const edge of c.diff.removedEdges) {
+        const key = `${edge.from}->${edge.to}:${edge.type}`;
+        if (addedEdgesMap.has(key)) {
+          addedEdgesMap.delete(key);
+        } else {
+          removedEdgesMap.set(key, edge);
+        }
+      }
+    }
 
     return {
       fromCommit,
       toCommit,
+      isSameCommit,
+      isReversed,
       commitCount: spanCommits.length,
       addedModules,
       removedModules,
       changedModules,
-      addedEdges,
-      removedEdges,
+      addedEdges: [...addedEdgesMap.values()],
+      removedEdges: [...removedEdgesMap.values()],
     };
-  }, [compareFromSha, compareToSha, data]);
+  }, [commitsNewestFirst, compareFromSha, compareToSha]);
+
+  if (loadError && !data) {
+    return (
+      <SurfaceCard className="p-6 text-center text-sm text-rose-300">
+        {loadError}
+      </SurfaceCard>
+    );
+  }
 
   if (!data) {
     return (
@@ -242,9 +320,11 @@ export function TimelineView() {
           <button
             type="button"
             onClick={() => {
-              setCompareFromSha('c41a09e');
-              setCompareToSha('a74c903');
-              updateTimelineParams({ compare: 'true' });
+              updateTimelineParams({
+                compare: 'true',
+                from: 'c41a09e',
+                to: 'a74c903',
+              });
             }}
             className="rounded border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 font-mono text-[11px] text-indigo-200 hover:bg-indigo-500/20"
           >
@@ -259,6 +339,7 @@ export function TimelineView() {
               <button
                 key={m.sha}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => {
                   updateTimelineParams({ compare: null, commit: m.shortSha });
                 }}
@@ -309,7 +390,9 @@ export function TimelineView() {
                 Side-by-Side Architecture Diff
               </h2>
               <p className="text-xs text-slate-400">
-                Inspecting structural and dependency changes across {comparisonDiff.commitCount} architectural transition(s).
+                {comparisonDiff.isSameCommit
+                  ? 'Selected the same baseline and target commit — choose two distinct snapshots to view transitions.'
+                  : `Inspecting structural and dependency changes across ${comparisonDiff.commitCount} architectural transition(s) (${comparisonDiff.fromCommit.shortSha} → ${comparisonDiff.toCommit.shortSha}).`}
               </p>
             </div>
 
@@ -321,17 +404,29 @@ export function TimelineView() {
                 <select
                   id="compare-from"
                   value={compareFromSha}
-                  onChange={(e) => setCompareFromSha(e.target.value)}
+                  onChange={(e) => updateTimelineParams({ from: e.target.value })}
                   className="mt-1 rounded border border-slate-700 bg-[#0b0f16] px-2.5 py-1.5 font-mono text-xs text-slate-200"
                 >
-                  {data.commits.map((c) => (
+                  {commitsNewestFirst.map((c) => (
                     <option key={c.sha} value={c.shortSha}>
                       {c.shortSha} {c.tag ? `(${c.tag})` : ''} · {c.date}
                     </option>
                   ))}
                 </select>
               </div>
-              <ArrowRight className="mt-4 h-4 w-4 text-indigo-400" aria-hidden="true" />
+              <button
+                type="button"
+                aria-label="Swap baseline and target commits"
+                onClick={() =>
+                  updateTimelineParams({
+                    from: compareToSha,
+                    to: compareFromSha,
+                  })
+                }
+                className="mt-4 rounded border border-slate-700 bg-[#0b0f16] p-1.5 text-indigo-300 hover:border-indigo-500/50 hover:text-indigo-200"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
               <div>
                 <label htmlFor="compare-to" className="block text-[10px] uppercase text-slate-400">
                   Target Commit
@@ -339,10 +434,10 @@ export function TimelineView() {
                 <select
                   id="compare-to"
                   value={compareToSha}
-                  onChange={(e) => setCompareToSha(e.target.value)}
+                  onChange={(e) => updateTimelineParams({ to: e.target.value })}
                   className="mt-1 rounded border border-slate-700 bg-[#0b0f16] px-2.5 py-1.5 font-mono text-xs text-slate-200"
                 >
-                  {data.commits.map((c) => (
+                  {commitsNewestFirst.map((c) => (
                     <option key={c.sha} value={c.shortSha}>
                       {c.shortSha} {c.tag ? `(${c.tag})` : ''} · {c.date}
                     </option>
@@ -351,6 +446,26 @@ export function TimelineView() {
               </div>
             </div>
           </div>
+
+          {comparisonDiff.isReversed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <span>
+                Baseline ({compareFromSha}) is newer than Target ({compareToSha}) — displaying chronological evolution from {comparisonDiff.fromCommit.shortSha} to {comparisonDiff.toCommit.shortSha}.
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTimelineParams({
+                    from: comparisonDiff.fromCommit.shortSha,
+                    to: comparisonDiff.toCommit.shortSha,
+                  })
+                }
+                className="rounded border border-amber-500/40 px-2 py-0.5 font-mono text-[11px] hover:bg-amber-500/20"
+              >
+                Align dropdowns
+              </button>
+            </div>
+          )}
 
           {/* Before / After Summaries */}
           <div className="grid gap-4 md:grid-cols-2">
@@ -387,24 +502,47 @@ export function TimelineView() {
 
           {/* Module & Edge Delta */}
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-3.5">
-              <div className="flex items-center justify-between">
-                <h3 className="font-mono text-[11px] uppercase tracking-wider text-emerald-300">
-                  Added Modules
-                </h3>
-                <EvidenceBadge type="inferred" compact />
+            <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-3.5 space-y-3">
+              <div>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-mono text-[11px] uppercase tracking-wider text-emerald-300">
+                    Added Modules ({comparisonDiff.addedModules.length})
+                  </h3>
+                  <EvidenceBadge type="inferred" compact />
+                </div>
+                {comparisonDiff.addedModules.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-400">No new modules added in this range.</p>
+                ) : (
+                  <ul className="mt-2 space-y-1">
+                    {comparisonDiff.addedModules.map((m) => (
+                      <li key={m}>
+                        <Link
+                          href={`/architecture?module=${encodeURIComponent(m)}`}
+                          className="inline-flex items-center gap-1.5 font-mono text-xs text-emerald-300 hover:underline"
+                        >
+                          <PlusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          {m}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {comparisonDiff.addedModules.length === 0 ? (
-                <p className="mt-2 text-xs text-slate-500">No new modules added in this range.</p>
-              ) : (
-                <ul className="mt-2 space-y-1">
-                  {comparisonDiff.addedModules.map((m) => (
-                    <li key={m} className="flex items-center gap-1.5 font-mono text-xs text-emerald-300">
-                      <PlusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      {m}
-                    </li>
-                  ))}
-                </ul>
+
+              {comparisonDiff.removedModules.length > 0 && (
+                <div className="border-t border-slate-800/80 pt-2.5">
+                  <h4 className="font-mono text-[11px] uppercase tracking-wider text-rose-300">
+                    Removed Modules ({comparisonDiff.removedModules.length})
+                  </h4>
+                  <ul className="mt-1.5 space-y-1">
+                    {comparisonDiff.removedModules.map((m) => (
+                      <li key={m} className="flex items-center gap-1.5 font-mono text-xs text-rose-300">
+                        <MinusCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {m}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
 
@@ -415,45 +553,53 @@ export function TimelineView() {
                 </h3>
                 <EvidenceBadge type="inferred" compact />
               </div>
-              <ul className="mt-2 flex flex-wrap gap-1.5">
-                {comparisonDiff.changedModules.map((m) => (
-                  <li key={m}>
-                    <Link
-                      href={`/architecture?module=${encodeURIComponent(m)}`}
-                      className="inline-block rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-cyan-200 hover:border-cyan-500/40"
-                    >
-                      {m}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              {comparisonDiff.changedModules.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-400">No existing modules modified in this range.</p>
+              ) : (
+                <ul className="mt-2 flex flex-wrap gap-1.5">
+                  {comparisonDiff.changedModules.map((m) => (
+                    <li key={m}>
+                      <Link
+                        href={`/architecture?module=${encodeURIComponent(m)}`}
+                        className="inline-block rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-cyan-200 hover:border-cyan-500/40"
+                      >
+                        {m}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             <div className="rounded-lg border border-slate-800 bg-[#0b0f16] p-3.5">
               <div className="flex items-center justify-between">
                 <h3 className="font-mono text-[11px] uppercase tracking-wider text-indigo-300">
-                  Edge Transitions
+                  Edge Transitions ({comparisonDiff.addedEdges.length + comparisonDiff.removedEdges.length})
                 </h3>
                 <EvidenceBadge type="inferred" compact />
               </div>
-              <ul className="mt-2 space-y-2 text-[11px]">
-                {comparisonDiff.addedEdges.map((edge, idx) => (
-                  <li key={`add-${idx}`} className="flex items-start gap-1.5 text-emerald-300">
-                    <PlusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong className="font-mono">{edge.from} → {edge.to}</strong>: {edge.reason}
-                    </span>
-                  </li>
-                ))}
-                {comparisonDiff.removedEdges.map((edge, idx) => (
-                  <li key={`rem-${idx}`} className="flex items-start gap-1.5 text-rose-300">
-                    <MinusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong className="font-mono">{edge.from} ✕ {edge.to}</strong>: {edge.reason}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              {comparisonDiff.addedEdges.length === 0 && comparisonDiff.removedEdges.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-400">No dependency edges changed in this range.</p>
+              ) : (
+                <ul className="mt-2 space-y-2 text-[11px]">
+                  {comparisonDiff.addedEdges.map((edge) => (
+                    <li key={`add-${edge.from}-${edge.to}-${edge.type}`} className="flex items-start gap-1.5 text-emerald-300">
+                      <PlusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        <strong className="font-mono">{edge.from} → {edge.to}</strong>: {edge.reason}
+                      </span>
+                    </li>
+                  ))}
+                  {comparisonDiff.removedEdges.map((edge) => (
+                    <li key={`rem-${edge.from}-${edge.to}-${edge.type}`} className="flex items-start gap-1.5 text-rose-300">
+                      <MinusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        <strong className="font-mono">{edge.from} ✕ {edge.to}</strong>: {edge.reason}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </SurfaceCard>
@@ -464,7 +610,7 @@ export function TimelineView() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-[210px] flex-1">
             <Search
-              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500"
+              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400"
               aria-hidden="true"
             />
             <label htmlFor="tl-search" className="visually-hidden">
@@ -476,7 +622,7 @@ export function TimelineView() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search commits, SHA, file, or module..."
-              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-400"
             />
           </div>
 
@@ -499,6 +645,8 @@ export function TimelineView() {
               <option value="cache">Cache / Redis</option>
               <option value="orders">Orders & Checkout</option>
               <option value="payments">Payments</option>
+              <option value="api">API</option>
+              <option value="database">Database</option>
               <option value="reliability">Reliability</option>
             </select>
           </div>
@@ -577,7 +725,7 @@ export function TimelineView() {
           <div className="flex flex-wrap items-center gap-3 font-mono">
             <span>
               Showing <strong className="text-slate-200">{filteredCommits.length}</strong> of{' '}
-              {data.commits.length} commits
+              {commitsNewestFirst.length} commits
             </span>
             <span>
               Milestones:{' '}
@@ -588,7 +736,7 @@ export function TimelineView() {
           </div>
           {topTouchedModules.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
                 Top churn:
               </span>
               {topTouchedModules.map(([mod, count]) => (
@@ -645,6 +793,7 @@ export function TimelineView() {
                     />
                     <button
                       type="button"
+                      aria-current={active ? 'true' : undefined}
                       onClick={() => {
                         updateTimelineParams({ commit: commit.shortSha });
                       }}
@@ -660,7 +809,7 @@ export function TimelineView() {
                           {commit.shortSha}
                           {commit.tag ? ` · ${commit.tag}` : ''}
                         </span>
-                        <span className="font-mono text-[10px] text-slate-500">
+                        <span className="font-mono text-[10px] text-slate-400">
                           {formatShortDate(commit.date)}
                         </span>
                       </div>
@@ -691,6 +840,7 @@ export function TimelineView() {
                     <GitCommitHorizontal className="h-4 w-4" aria-hidden="true" />
                     <span>{selectedCommit.shortSha}</span>
                     <CopyButton
+                      key={selectedCommit.sha}
                       value={selectedCommit.sha}
                       ariaLabel={`Copy full SHA for commit ${selectedCommit.shortSha}`}
                     />
@@ -715,11 +865,11 @@ export function TimelineView() {
 
                 <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
                   <span className="inline-flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <User className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                     {selectedCommit.author} ({selectedCommit.authorRole})
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Calendar className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                     {formatShortDate(selectedCommit.date)}
                   </span>
                 </div>
@@ -832,7 +982,7 @@ export function TimelineView() {
                   return (
                     <Link
                       key={adrId}
-                      href={`/decisions?decision=${adrId}`}
+                      href={`/decisions?decision=${encodeURIComponent(adrId)}`}
                       className="inline-flex items-center gap-1.5 rounded border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
                     >
                       <Scale className="h-3.5 w-3.5" aria-hidden="true" />
@@ -852,7 +1002,12 @@ export function TimelineView() {
                 ))}
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center text-xs text-slate-400">
+              <History className="h-8 w-8 text-slate-500" aria-hidden="true" />
+              <p className="mt-2">Select a matching commit or clear your timeline filters to inspect architectural details.</p>
+            </div>
+          )}
         </SurfaceCard>
       </div>
     </div>
