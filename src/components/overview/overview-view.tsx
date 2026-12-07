@@ -22,7 +22,6 @@ import {
 import {
   Bar,
   BarChart,
-  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -59,17 +58,36 @@ interface OverviewPayload {
 export function OverviewView() {
   const { branch } = useApp();
   const [data, setData] = useState<OverviewPayload | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showConfidenceDetails, setShowConfidenceDetails] = useState(false);
 
   useEffect(() => {
     let active = true;
-    codeDnaService.getRepositoryOverview().then((res) => {
-      if (active) setData(res);
-    });
+    codeDnaService
+      .getRepositoryOverview(branch)
+      .then((res) => {
+        if (active) {
+          setLoadError(null);
+          setData(res);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load repository overview snapshot.');
+        }
+      });
     return () => {
       active = false;
     };
   }, [branch]);
+
+  const languageChartData = useMemo(() => {
+    if (!data) return [];
+    return data.repository.languages.map((entry) => ({
+      ...entry,
+      fill: entry.color,
+    }));
+  }, [data]);
 
   const topConnectedModules = useMemo(() => {
     if (!data) return [];
@@ -84,6 +102,14 @@ export function OverviewView() {
   }, [data]);
 
   const maxConnections = topConnectedModules[0]?.counts.total ?? 1;
+
+  if (loadError && !data) {
+    return (
+      <SurfaceCard className="p-6 text-center space-y-2">
+        <p className="text-sm font-medium text-rose-300">{loadError}</p>
+      </SurfaceCard>
+    );
+  }
 
   if (!data) {
     return (
@@ -215,7 +241,9 @@ export function OverviewView() {
               <span className="font-mono text-2xl font-semibold text-slate-50">
                 {repository.stats.commitsAnalyzed}
               </span>
-              <span className="text-xs text-slate-400">3 auth milestones</span>
+              <span className="text-xs text-slate-400">
+                {recentCommits.filter((c) => c.isMilestone).length} auth milestone{recentCommits.filter((c) => c.isMilestone).length === 1 ? '' : 's'} in branch
+              </span>
             </div>
             <div className="mt-2 flex items-center gap-1 text-[11px] text-indigo-300 opacity-85 group-hover:opacity-100">
               <span>View temporal timeline</span>
@@ -357,16 +385,22 @@ export function OverviewView() {
                 Language Distribution
               </h2>
               <p className="text-xs text-slate-400">
-                184 indexed files across core TypeScript services, Python ML/analytics, and SQL DDL.
+                {repository.stats.files} indexed files across core TypeScript services, Python ML/analytics, and SQL DDL.
               </p>
             </div>
             <Layers className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
           </div>
 
           <div className="mt-4 h-[160px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer
+              width="100%"
+              height={160}
+              minWidth={0}
+              minHeight={160}
+              initialDimension={{ width: 420, height: 160 }}
+            >
               <BarChart
-                data={repository.languages}
+                data={languageChartData}
                 layout="vertical"
                 margin={{ top: 4, right: 18, left: 10, bottom: 4 }}
               >
@@ -395,16 +429,14 @@ export function OverviewView() {
                     fontSize: '12px',
                     color: '#f1f5f9',
                   }}
+                  itemStyle={{ color: '#f1f5f9' }}
+                  labelStyle={{ color: '#e2e8f0', fontWeight: 600 }}
                   formatter={(value, _name, props) => {
                     const files = (props?.payload as { files?: number } | undefined)?.files ?? 0;
-                    return [`${value}% (${files} files)`, 'Share'];
+                    return [`${value ?? 0}% (${files} files)`, 'Share'];
                   }}
                 />
-                <Bar dataKey="percentage" radius={[0, 4, 4, 0]} barSize={20}>
-                  {repository.languages.map((entry) => (
-                    <Cell key={entry.language} fill={entry.color} />
-                  ))}
-                </Bar>
+                <Bar dataKey="percentage" radius={[0, 4, 4, 0]} barSize={20} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -620,7 +652,7 @@ export function OverviewView() {
                       {commit.shortSha}
                       {commit.tag ? ` · ${commit.tag}` : ''}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="font-mono text-[10px] text-slate-400">
                       {formatShortDate(commit.date)}
                     </span>
                   </div>
