@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -77,8 +77,95 @@ function CodeDnaMark() {
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+function SidebarNav({
+  collapsed,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  onNavigate: () => void;
+}) {
   const pathname = usePathname();
+  const prevPathRef = useRef(pathname);
+
+  useEffect(() => {
+    if (prevPathRef.current !== pathname) {
+      prevPathRef.current = pathname;
+      onNavigate();
+    }
+  }, [onNavigate, pathname]);
+
+  const isActive = (href: string) => {
+    if (href === '/') return pathname === '/';
+    return pathname.startsWith(href);
+  };
+
+  return (
+    <nav aria-label="Primary" className="px-2 py-3">
+      <ul className="space-y-1">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = isActive(item.href);
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                onClick={onNavigate}
+                title={collapsed ? item.label : undefined}
+                aria-label={collapsed ? item.label : undefined}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'flex items-center gap-3 rounded-md px-2.5 py-2 text-xs font-medium transition-colors motion-reduce:transition-none',
+                  collapsed && 'justify-center px-2',
+                  active
+                    ? 'bg-cyan-500/12 text-cyan-200 ring-1 ring-cyan-500/30'
+                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
+                )}
+              >
+                <Icon
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    active ? 'text-cyan-400' : 'text-slate-400'
+                  )}
+                  aria-hidden="true"
+                />
+                {!collapsed && <span>{item.label}</span>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function SidebarNavFallback({ collapsed }: { collapsed: boolean }) {
+  return (
+    <nav aria-label="Primary" className="px-2 py-3">
+      <ul className="space-y-1">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                aria-label={collapsed ? item.label : undefined}
+                className={cn(
+                  'flex items-center gap-3 rounded-md px-2.5 py-2 text-xs font-medium text-slate-400',
+                  collapsed && 'justify-center px-2'
+                )}
+              >
+                <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                {!collapsed && <span>{item.label}</span>}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     repositorySlug,
     branch,
@@ -100,26 +187,84 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     resumeToastTimer,
   } = useApp();
 
-  const isActive = (href: string) => {
-    if (href === '/') return pathname === '/';
-    return pathname.startsWith(href);
-  };
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerRef = useRef<HTMLElement>(null);
+  const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const wasMobileOpenRef = useRef(false);
+
+  const closeMobileDrawer = React.useCallback(() => {
+    setMobileNavOpen(false);
+  }, [setMobileNavOpen]);
+
+  // Manage mobile drawer focus, Escape key, and breakpoint resize auto-close
+  useEffect(() => {
+    if (mobileNavOpen) {
+      wasMobileOpenRef.current = true;
+      const raf = window.requestAnimationFrame(() => {
+        mobileCloseBtnRef.current?.focus();
+      });
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setMobileNavOpen(false);
+          return;
+        }
+        if (e.key === 'Tab' && mobileDrawerRef.current) {
+          const focusable = Array.from(
+            mobileDrawerRef.current.querySelectorAll<HTMLElement>(
+              'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          );
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      };
+
+      const mediaQuery = window.matchMedia('(min-width: 1024px)');
+      const onMediaChange = (e: MediaQueryListEvent) => {
+        if (e.matches) setMobileNavOpen(false);
+      };
+
+      window.addEventListener('keydown', onKeyDown);
+      mediaQuery.addEventListener('change', onMediaChange);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.removeEventListener('keydown', onKeyDown);
+        mediaQuery.removeEventListener('change', onMediaChange);
+      };
+    } else if (wasMobileOpenRef.current) {
+      wasMobileOpenRef.current = false;
+      mobileMenuBtnRef.current?.focus();
+    }
+  }, [mobileNavOpen, setMobileNavOpen]);
 
   const renderSidebarContent = (isMobileDrawer = false) => {
     const collapsed = !isMobileDrawer && sidebarCollapsed;
     return (
       <div className="flex h-full flex-col justify-between bg-[#0c1017] text-slate-200">
         <div>
-          {/* Brand */}
+          {/* Brand & Persistent Collapse Toggle */}
           <div
             className={cn(
-              'flex h-14 items-center border-b border-slate-800/80 px-3',
-              collapsed ? 'justify-center' : 'justify-between'
+              'flex border-b border-slate-800/80 px-3',
+              collapsed
+                ? 'flex-col items-center gap-2 py-2.5'
+                : 'h-14 items-center justify-between'
             )}
           >
             <Link
               href="/"
-              onClick={() => setMobileNavOpen(false)}
+              onClick={closeMobileDrawer}
+              aria-label={collapsed ? 'CodeDNA Overview' : undefined}
               className="flex items-center gap-2.5 rounded-md px-1 py-1"
             >
               <CodeDnaMark />
@@ -136,8 +281,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             {isMobileDrawer ? (
               <button
+                ref={mobileCloseBtnRef}
                 type="button"
-                onClick={() => setMobileNavOpen(false)}
+                onClick={closeMobileDrawer}
                 aria-label="Close navigation drawer"
                 className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
               >
@@ -148,28 +294,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={toggleSidebarCollapsed}
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                className={cn(
-                  'rounded p-1 text-slate-400 hover:bg-slate-800/80 hover:text-slate-100',
-                  collapsed && 'hidden'
-                )}
+                aria-expanded={!collapsed}
+                className="rounded p-1.5 text-slate-400 hover:bg-slate-800/80 hover:text-cyan-300"
               >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                {collapsed ? (
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             )}
           </div>
-
-          {collapsed && !isMobileDrawer && (
-            <div className="flex justify-center border-b border-slate-800/70 py-2">
-              <button
-                type="button"
-                onClick={toggleSidebarCollapsed}
-                aria-label="Expand sidebar"
-                className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
 
           {/* Repository Switcher */}
           {!collapsed && (
@@ -193,40 +328,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
 
           {/* Primary Navigation */}
-          <nav aria-label="Primary" className="px-2 py-3">
-            <ul className="space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = isActive(item.href);
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={() => setMobileNavOpen(false)}
-                      title={collapsed ? item.label : undefined}
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'flex items-center gap-3 rounded-md px-2.5 py-2 text-xs font-medium transition-colors',
-                        collapsed && 'justify-center px-2',
-                        active
-                          ? 'bg-cyan-500/12 text-cyan-200 ring-1 ring-cyan-500/30'
-                          : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100'
-                      )}
-                    >
-                      <Icon
-                        className={cn(
-                          'h-4 w-4 shrink-0',
-                          active ? 'text-cyan-400' : 'text-slate-400'
-                        )}
-                        aria-hidden="true"
-                      />
-                      {!collapsed && <span>{item.label}</span>}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+          <Suspense fallback={<SidebarNavFallback collapsed={collapsed} />}>
+            <SidebarNav collapsed={collapsed} onNavigate={closeMobileDrawer} />
+          </Suspense>
         </div>
 
         {/* Bottom Settings & User Card */}
@@ -238,6 +342,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               setSettingsOpen(true);
             }}
             title={collapsed ? 'Settings' : undefined}
+            aria-label={collapsed ? 'Settings' : undefined}
             className={cn(
               'flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-xs font-medium text-slate-400 hover:bg-slate-800/60 hover:text-slate-100',
               collapsed && 'justify-center px-2'
@@ -289,7 +394,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           sidebarCollapsed ? 'w-16' : 'w-60'
         )}
       >
-        <div className="sticky top-0 h-screen">{renderSidebarContent(false)}</div>
+        <div className="sticky top-0 h-screen overflow-y-auto">
+          {renderSidebarContent(false)}
+        </div>
       </aside>
 
       {/* Mobile/Tablet Drawer */}
@@ -297,12 +404,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
             className="fixed inset-0 bg-black/70 backdrop-blur-xs"
-            onClick={() => setMobileNavOpen(false)}
+            onClick={closeMobileDrawer}
             aria-hidden="true"
           />
           <aside
-            aria-label="Mobile navigation drawer"
-            className="relative z-50 h-full w-64 border-r border-slate-800 bg-[#0c1017]"
+            id="mobile-nav-drawer"
+            ref={mobileDrawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="relative z-50 h-full w-64 overflow-y-auto border-r border-slate-800 bg-[#0c1017]"
           >
             {renderSidebarContent(true)}
           </aside>
@@ -316,9 +427,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex h-14 items-center justify-between gap-3 px-4 lg:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
+                ref={mobileMenuBtnRef}
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
                 aria-label="Open navigation menu"
+                aria-expanded={mobileNavOpen}
+                aria-controls="mobile-nav-drawer"
                 className="rounded-md border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800 lg:hidden"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
@@ -328,7 +442,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <span className="hidden font-mono text-xs font-semibold text-slate-200 sm:inline">
                   {repositorySlug}
                 </span>
-                <span className="hidden text-slate-600 sm:inline">/</span>
+                <span className="hidden text-slate-400 sm:inline">/</span>
 
                 <label htmlFor="branch-selector" className="visually-hidden">
                   Active branch
@@ -363,11 +477,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setCommandPaletteOpen(true)}
-                className="flex h-8 items-center gap-2 rounded-md border border-slate-800 bg-[#111722] px-2.5 text-xs text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                className="flex h-8 items-center gap-2 rounded-md border border-slate-800 bg-[#111722] px-2.5 text-xs text-slate-300 hover:border-slate-700 hover:text-slate-100"
               >
                 <Search className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                 <span className="hidden sm:inline">Search symbols, modules...</span>
-                <kbd className="hidden rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 md:inline">
+                <kbd className="hidden rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 md:inline">
                   ⌘K
                 </kbd>
               </button>
@@ -377,7 +491,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="hidden items-center gap-1.5 font-mono text-[11px] text-slate-400 xl:flex"
                 title={`Last indexed at ${lastIndexedAt}`}
               >
-                <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                 <span>Indexed {formatShortDate(lastIndexedAt)}</span>
               </div>
 
@@ -387,7 +501,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 onClick={triggerReindex}
                 disabled={isReindexing}
                 className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
+                  'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors motion-reduce:transition-none',
                   isReindexing
                     ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
                     : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
@@ -411,9 +525,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {isReindexing && (
-            <div className="h-0.5 w-full bg-slate-900" role="progressbar" aria-valuenow={reindexProgress} aria-valuemin={0} aria-valuemax={100}>
+            <div
+              className="h-0.5 w-full bg-slate-900"
+              role="progressbar"
+              aria-label="Repository re-index progress"
+              aria-valuenow={reindexProgress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div
-                className="h-full bg-cyan-400 transition-all duration-200"
+                className="h-full bg-cyan-400 transition-all duration-200 motion-reduce:transition-none"
                 style={{ width: `${reindexProgress}%` }}
               />
             </div>
@@ -436,7 +557,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </header>
 
-        <main id="main-content" tabIndex={-1} className="tech-grid-bg flex-1 px-4 py-6 lg:px-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="tech-grid-bg flex-1 px-4 py-6 focus:outline-none lg:px-6"
+        >
           <div className="mx-auto max-w-[1440px]">{children}</div>
         </main>
       </div>
@@ -447,7 +572,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-label="Notifications"
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
+        className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
       >
         {toasts.map((toast) => (
           <div
@@ -455,7 +580,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onMouseEnter={() => pauseToastTimer(toast.id)}
             onMouseLeave={() => resumeToastTimer(toast.id)}
             onFocus={() => pauseToastTimer(toast.id)}
-            onBlur={() => resumeToastTimer(toast.id)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                resumeToastTimer(toast.id);
+              }
+            }}
             className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border border-slate-700/80 bg-[#121822] p-3 shadow-xl"
           >
             <div className="min-w-0">
