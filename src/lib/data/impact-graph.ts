@@ -870,7 +870,7 @@ const TARGET_DEPENDENCY_SPECS: Record<string, TargetDependencySpec> = {
     transitive: [
       {
         id: 'imp-err-all-routes',
-        name: '12 public REST API routes across apps/api',
+        name: '8 gateway routes across apps/api (12 total REST endpoints)',
         moduleId: 'apps/api',
         filePath: 'apps/api/routes/auth.routes.ts',
         severity: 'high',
@@ -957,20 +957,67 @@ function adjustComponentSeverity(
   return sev;
 }
 
+const VALID_CHANGE_TYPES = new Set<ChangeType>([
+  'delete',
+  'rename',
+  'change_signature',
+  'modify_behavior',
+]);
+
+function inferHopDistance(
+  tracePath: string[],
+  fallbackHop: 1 | 2 | 3
+): 1 | 2 | 3 {
+  if (tracePath.length <= 2) return 1;
+  if (tracePath.length === 3) return 2;
+  if (tracePath.length >= 4) return 3;
+  return fallbackHop;
+}
+
+function resolveTraceParentId(
+  tracePath: string[],
+  candidates: ImpactedComponent[]
+): string {
+  // Walk intermediate trace steps from closest caller backward to find matching node
+  for (let i = tracePath.length - 2; i >= 1; i -= 1) {
+    const step = tracePath[i].toLowerCase();
+    const match = candidates.find((candidate) => {
+      const fileBase = candidate.filePath.split('/').pop()?.toLowerCase() ?? '';
+      const shortName = candidate.name.split(' (')[0].toLowerCase();
+      return (
+        (candidate.filePath && step.includes(candidate.filePath.toLowerCase())) ||
+        (fileBase && step.includes(fileBase)) ||
+        (shortName && step.includes(shortName)) ||
+        step.includes(candidate.id.toLowerCase())
+      );
+    });
+    if (match) return match.id;
+  }
+  return 'node-target';
+}
+
 export function computeImpactAnalysis(
   targetId: string,
   changeType: ChangeType
 ): ImpactAnalysisResult {
-  const target =
-    IMPACT_TARGETS.find((t) => t.id === targetId) ?? IMPACT_TARGETS[0];
-  const spec =
-    TARGET_DEPENDENCY_SPECS[target.id] ?? TARGET_DEPENDENCY_SPECS.validateUser;
+  const target = IMPACT_TARGETS.find((t) => t.id === targetId);
+  if (!target) {
+    throw new Error(`Unknown impact target "${targetId}".`);
+  }
+  if (!VALID_CHANGE_TYPES.has(changeType)) {
+    throw new Error(`Unsupported impact change type "${String(changeType)}".`);
+  }
+  const spec = TARGET_DEPENDENCY_SPECS[target.id];
+  if (!spec) {
+    throw new Error(`Missing dependency specification for "${target.id}".`);
+  }
 
   const riskScore = spec.baseScoreByChange[changeType];
   const riskLevel = scoreToSeverity(riskScore);
 
   const directDependents: ImpactedComponent[] = spec.direct.map((item) => ({
     ...item,
+    tracePath: [...item.tracePath],
     hopDistance: 1,
     severity: adjustComponentSeverity(item.severity, changeType),
   }));
@@ -978,28 +1025,32 @@ export function computeImpactAnalysis(
   const transitiveDependents: ImpactedComponent[] = spec.transitive.map(
     (item) => ({
       ...item,
-      hopDistance: 2,
+      tracePath: [...item.tracePath],
+      hopDistance: inferHopDistance(item.tracePath, 2),
       severity: adjustComponentSeverity(item.severity, changeType),
     })
   );
 
   const affectedApis: ImpactedComponent[] = spec.apis.map((item) => ({
     ...item,
-    hopDistance: 2,
+    tracePath: [...item.tracePath],
+    hopDistance: inferHopDistance(item.tracePath, 2),
     severity: adjustComponentSeverity(item.severity, changeType),
   }));
 
   const databaseTouchpoints: ImpactedComponent[] = spec.databases.map(
     (item) => ({
       ...item,
-      hopDistance: 3,
+      tracePath: [...item.tracePath],
+      hopDistance: inferHopDistance(item.tracePath, 3),
       severity: adjustComponentSeverity(item.severity, changeType),
     })
   );
 
   const affectedTests: ImpactedComponent[] = spec.tests.map((item) => ({
     ...item,
-    hopDistance: 2,
+    tracePath: [...item.tracePath],
+    hopDistance: inferHopDistance(item.tracePath, 2),
     severity: adjustComponentSeverity(item.severity, changeType),
   }));
 
@@ -1025,7 +1076,7 @@ export function computeImpactAnalysis(
     modify_behavior: 'Modifying the behavior of',
   };
 
-  const summary = `${changeVerbMap[changeType]} ${target.symbolName} in ${target.filePath} impacts ${directDependents.length} direct dependent(s), ${transitiveDependents.length} transitive dependent(s), ${affectedApis.length} API boundary group(s), and ${affectedTests.length} test suite(s).`;
+  const summary = `${changeVerbMap[changeType]} ${target.symbolName} in ${target.filePath} impacts ${directDependents.length} direct dependent(s), ${transitiveDependents.length} transitive dependent(s), ${affectedApis.length} API boundary group(s), ${databaseTouchpoints.length} database touchpoint(s), and ${affectedTests.length} test suite(s).`;
 
   // Build layered impact graph (Layer 0: target, Layer 1: direct, Layer 2: transitive/API, Layer 3: DB/tests)
   const nodes: ImpactAnalysisResult['layeredGraph']['nodes'] = [
@@ -1069,7 +1120,7 @@ export function computeImpactAnalysis(
       category: 'boundary' as const,
       severity: db.severity,
     })),
-    ...affectedTests.slice(0, 2).map((ts) => ({
+    ...affectedTests.map((ts) => ({
       id: ts.id,
       label: ts.name.split('/').pop() ?? ts.name,
       sublabel: 'Test Suite',
@@ -1077,6 +1128,13 @@ export function computeImpactAnalysis(
       category: 'boundary' as const,
       severity: ts.severity,
     })),
+  ];
+
+  const parentCandidates = [
+    ...directDependents,
+    ...transitiveDependents,
+    ...affectedApis,
+    ...databaseTouchpoints,
   ];
 
   const edges: ImpactAnalysisResult['layeredGraph']['edges'] = [];
@@ -1088,44 +1146,42 @@ export function computeImpactAnalysis(
       label: changeType === 'delete' ? 'breaks' : 'impacts',
     });
   }
-  const firstDirectId = directDependents[0]?.id ?? 'node-target';
-  const secondDirectId = directDependents[1]?.id ?? firstDirectId;
 
-  transitiveDependents.forEach((t, idx) => {
+  transitiveDependents.forEach((t) => {
     edges.push({
       id: `e-dir-${t.id}`,
-      source: idx === 0 ? secondDirectId : firstDirectId,
+      source: resolveTraceParentId(t.tracePath, directDependents),
       target: t.id,
       label: '2-hop',
     });
   });
-  affectedApis.forEach((a, idx) => {
+  affectedApis.forEach((a) => {
     edges.push({
       id: `e-api-${a.id}`,
-      source: idx === 0 ? firstDirectId : secondDirectId,
+      source: resolveTraceParentId(a.tracePath, [...directDependents, ...transitiveDependents]),
       target: a.id,
       label: 'exposes',
     });
   });
-  databaseTouchpoints.forEach((db, idx) => {
+  databaseTouchpoints.forEach((db) => {
     edges.push({
       id: `e-db-${db.id}`,
-      source: idx === 0 ? secondDirectId : firstDirectId,
+      source: resolveTraceParentId(db.tracePath, [...directDependents, ...transitiveDependents]),
       target: db.id,
       label: 'writes',
     });
   });
-  affectedTests.slice(0, 2).forEach((ts) => {
+  affectedTests.forEach((ts) => {
     edges.push({
       id: `e-ts-${ts.id}`,
-      source: 'node-target',
+      source: resolveTraceParentId(ts.tracePath, parentCandidates),
       target: ts.id,
       label: 'verifies',
     });
   });
 
   return {
-    target,
+    target: { ...target },
     changeType,
     riskLevel,
     riskScore,
@@ -1136,7 +1192,7 @@ export function computeImpactAnalysis(
     databaseTouchpoints,
     affectedTests,
     prioritizedComponents,
-    recommendations: spec.recommendationsByChange[changeType],
+    recommendations: spec.recommendationsByChange[changeType].map((rec) => ({ ...rec })),
     layeredGraph: { nodes, edges },
   };
 }
