@@ -30,6 +30,185 @@ import type {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+let askCounter = 0;
+
+const DOMAIN_SHORT_TOKENS = new Set(['db', 'id', 'ts', 'py', 'ui', 'v1', 'v2']);
+
+const STOPWORDS = new Set([
+  'about',
+  'after',
+  'all',
+  'also',
+  'and',
+  'any',
+  'are',
+  'been',
+  'before',
+  'being',
+  'between',
+  'both',
+  'but',
+  'can',
+  'could',
+  'did',
+  'does',
+  'doing',
+  'done',
+  'each',
+  'explain',
+  'find',
+  'for',
+  'from',
+  'get',
+  'give',
+  'had',
+  'has',
+  'have',
+  'her',
+  'here',
+  'hers',
+  'him',
+  'his',
+  'how',
+  'into',
+  'its',
+  'just',
+  'know',
+  'like',
+  'list',
+  'many',
+  'may',
+  'more',
+  'most',
+  'much',
+  'must',
+  'not',
+  'now',
+  'off',
+  'only',
+  'other',
+  'our',
+  'out',
+  'over',
+  'show',
+  'some',
+  'such',
+  'tell',
+  'than',
+  'that',
+  'the',
+  'their',
+  'them',
+  'then',
+  'there',
+  'these',
+  'they',
+  'this',
+  'those',
+  'through',
+  'use',
+  'used',
+  'using',
+  'very',
+  'was',
+  'were',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'will',
+  'with',
+  'would',
+  'you',
+  'your',
+]);
+
+function extractSearchTokens(rawLower: string): {
+  terms: string[];
+  exactPhrases: string[];
+} {
+  const exactPhrases = Array.from(
+    new Set(
+      rawLower
+        .split(/[^a-z0-9_/-]+/)
+        .filter((t) => (t.includes('-') || t.includes('/')) && t.length >= 4)
+    )
+  );
+  const splitTokens = rawLower.split(/[^a-z0-9_]+/).filter((t) => {
+    if (STOPWORDS.has(t)) return false;
+    if (DOMAIN_SHORT_TOKENS.has(t)) return true;
+    return t.length >= 3;
+  });
+  const terms = Array.from(new Set(splitTokens));
+  return { terms, exactPhrases };
+}
+
+function scoreTextMatch(
+  haystack: string,
+  terms: string[],
+  exactPhrases: string[],
+  primaryIdentifiers: string[] = []
+): number {
+  let score = 0;
+  for (const phrase of exactPhrases) {
+    if (haystack.includes(phrase)) {
+      score += 6;
+    }
+  }
+  const primaryLower = primaryIdentifiers.map((p) => p.toLowerCase());
+  for (const term of terms) {
+    if (primaryLower.some((p) => p === term || p.includes(term))) {
+      score += 4;
+      continue;
+    }
+    if (term.length <= 3) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`).test(haystack)) {
+        score += 1;
+      }
+    } else if (haystack.includes(term)) {
+      score += 1;
+    }
+  }
+  return score;
+}
+
+function cloneAskResponse(res: AskResponse, queryOverride?: string): AskResponse {
+  askCounter += 1;
+  return {
+    ...res,
+    id: `${res.id}-${askCounter}`,
+    query: queryOverride ?? res.query,
+    assertions: res.assertions.map((a) => ({ ...a })),
+    reasoningSteps: [...res.reasoningSteps],
+    affectedComponents: res.affectedComponents.map((c) => ({ ...c })),
+    evidence: res.evidence.map((e) => ({ ...e })),
+    retrievalTrace: res.retrievalTrace.map((t) => ({ ...t })),
+  };
+}
+
+function getSortedCommits(): CommitRecord[] {
+  return [...SEED_COMMITS]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((c) => ({
+      ...c,
+      changedFiles: [...c.changedFiles],
+      affectedModules: [...c.affectedModules],
+      affectedTests: [...c.affectedTests],
+      linkedAdrIds: [...c.linkedAdrIds],
+      diff: {
+        ...c.diff,
+        addedModules: [...c.diff.addedModules],
+        removedModules: [...c.diff.removedModules],
+        changedModules: [...c.diff.changedModules],
+        addedEdges: c.diff.addedEdges.map((e) => ({ ...e })),
+        removedEdges: c.diff.removedEdges.map((e) => ({ ...e })),
+      },
+    }));
+}
+
 export interface SearchHit {
   id: string;
   kind: 'page' | 'module' | 'file' | 'symbol' | 'decision' | 'commit';
@@ -50,7 +229,7 @@ export interface SearchHit {
  * - TODO(api): POST /impact-analysis
  */
 export const codeDnaService = {
-  async getRepositoryOverview(): Promise<{
+  async getRepositoryOverview(branch?: string): Promise<{
     repository: RepositoryMeta;
     modules: ModuleRecord[];
     edges: GraphEdge[];
@@ -59,12 +238,39 @@ export const codeDnaService = {
   }> {
     // TODO(api): replace with GET /repositories/:id/overview
     await delay(120);
+    const allCommits = getSortedCommits();
+    const activeBranch = branch ?? DEMO_REPOSITORY.defaultBranch;
+    const branchMeta = DEMO_REPOSITORY.branches.find((b) => b.name === activeBranch);
+    const cutoffCommit = branchMeta
+      ? allCommits.find((c) => c.shortSha === branchMeta.commitSha)
+      : undefined;
+
+    const branchCommits = cutoffCommit
+      ? allCommits.filter((c) => c.date <= cutoffCommit.date)
+      : allCommits;
+
     return {
-      repository: DEMO_REPOSITORY,
-      modules: SEED_MODULES,
-      edges: SEED_GRAPH_EDGES,
-      recentCommits: SEED_COMMITS.slice(0, 5),
-      watchlist: SEED_WATCHLIST,
+      repository: {
+        ...DEMO_REPOSITORY,
+        branches: DEMO_REPOSITORY.branches.map((b) => ({ ...b })),
+        stats: {
+          ...DEMO_REPOSITORY.stats,
+          confidenceBreakdown: DEMO_REPOSITORY.stats.confidenceBreakdown.map((item) => ({ ...item })),
+        },
+        languages: DEMO_REPOSITORY.languages.map((l) => ({ ...l })),
+        healthFactors: DEMO_REPOSITORY.healthFactors.map((h) => ({ ...h })),
+      },
+      modules: SEED_MODULES.map((m) => ({
+        ...m,
+        publicApis: [...m.publicApis],
+        databaseTables: [...m.databaseTables],
+        testSuites: [...m.testSuites],
+        linkedAdrIds: [...m.linkedAdrIds],
+        position: { ...m.position },
+      })),
+      edges: SEED_GRAPH_EDGES.map((e) => ({ ...e })),
+      recentCommits: branchCommits.slice(0, 5),
+      watchlist: SEED_WATCHLIST.map((w) => ({ ...w })),
     };
   },
 
@@ -97,12 +303,26 @@ export const codeDnaService = {
     // TODO(api): replace with GET /graph
     await delay(140);
     return {
-      modules: SEED_MODULES,
-      edges: SEED_GRAPH_EDGES,
-      files: SEED_FILES,
-      symbols: SEED_SYMBOLS,
-      commits: SEED_COMMITS,
-      decisions: SEED_DECISIONS,
+      modules: SEED_MODULES.map((m) => ({
+        ...m,
+        publicApis: [...m.publicApis],
+        databaseTables: [...m.databaseTables],
+        testSuites: [...m.testSuites],
+        linkedAdrIds: [...m.linkedAdrIds],
+        position: { ...m.position },
+      })),
+      edges: SEED_GRAPH_EDGES.map((e) => ({ ...e })),
+      files: SEED_FILES.map((f) => ({ ...f })),
+      symbols: SEED_SYMBOLS.map((s) => ({ ...s })),
+      commits: getSortedCommits(),
+      decisions: SEED_DECISIONS.map((d) => ({
+        ...d,
+        relatedModules: [...d.relatedModules],
+        relatedFiles: [...d.relatedFiles],
+        alternativesConsidered: d.alternativesConsidered.map((a) => ({ ...a })),
+        consequences: [...d.consequences],
+        laterRelatedCommits: [...d.laterRelatedCommits],
+      })),
     };
   },
 
@@ -114,9 +334,23 @@ export const codeDnaService = {
     // TODO(api): replace with GET /repositories/:id/timeline
     await delay(120);
     return {
-      commits: SEED_COMMITS,
-      decisions: SEED_DECISIONS,
-      modules: SEED_MODULES,
+      commits: getSortedCommits(),
+      decisions: SEED_DECISIONS.map((d) => ({
+        ...d,
+        relatedModules: [...d.relatedModules],
+        relatedFiles: [...d.relatedFiles],
+        alternativesConsidered: d.alternativesConsidered.map((a) => ({ ...a })),
+        consequences: [...d.consequences],
+        laterRelatedCommits: [...d.laterRelatedCommits],
+      })),
+      modules: SEED_MODULES.map((m) => ({
+        ...m,
+        publicApis: [...m.publicApis],
+        databaseTables: [...m.databaseTables],
+        testSuites: [...m.testSuites],
+        linkedAdrIds: [...m.linkedAdrIds],
+        position: { ...m.position },
+      })),
     };
   },
 
@@ -126,24 +360,54 @@ export const codeDnaService = {
   }> {
     await delay(80);
     return {
-      suggestedQuestions: SUGGESTED_QUESTIONS,
-      defaultResponse: PRESET_ASK_RESPONSES.validateuser,
+      suggestedQuestions: [...SUGGESTED_QUESTIONS],
+      defaultResponse: cloneAskResponse(PRESET_ASK_RESPONSES.validateuser),
     };
   },
 
-  async askCodebase(rawQuery: string): Promise<AskResponse> {
+  async askCodebase(
+    rawQuery: string,
+    options?: { simulateDelay?: boolean }
+  ): Promise<AskResponse> {
     // TODO(api): replace with POST /ask { repositoryId, query }
-    await delay(320);
-    const q = rawQuery.trim().toLowerCase();
+    if (options?.simulateDelay !== false) {
+      await delay(320);
+    }
+    const trimmed = rawQuery.trim();
+    const q = trimmed.toLowerCase();
 
-    if (q.includes('validateuser') || (q.includes('delete') && q.includes('validate'))) {
-      return { ...PRESET_ASK_RESPONSES.validateuser, query: rawQuery.trim() || PRESET_ASK_RESPONSES.validateuser.query };
+    if (
+      (q.includes('validateuser') && !q.includes('adr') && !q.includes('not delete')) ||
+      (q.includes('delete') && q.includes('validate'))
+    ) {
+      return cloneAskResponse(
+        PRESET_ASK_RESPONSES.validateuser,
+        trimmed || PRESET_ASK_RESPONSES.validateuser.query
+      );
     }
-    if (q.includes('jwt') || (q.includes('auth') && (q.includes('why') || q.includes('switch') || q.includes('migrate')))) {
-      return { ...PRESET_ASK_RESPONSES.jwt, query: rawQuery.trim() || PRESET_ASK_RESPONSES.jwt.query };
+    if (
+      q.includes('jwt') ||
+      (q.includes('auth') &&
+        (q.includes('switch') ||
+          q.includes('migrate') ||
+          (q.includes('why') &&
+            (q.includes('session') || q.includes('token') || q.includes('latency')))))
+    ) {
+      return cloneAskResponse(
+        PRESET_ASK_RESPONSES.jwt,
+        trimmed || PRESET_ASK_RESPONSES.jwt.query
+      );
     }
-    if (q.includes('checkout') && (q.includes('flow') || q.includes('request') || q.includes('explain'))) {
-      return { ...PRESET_ASK_RESPONSES.checkout, query: rawQuery.trim() || PRESET_ASK_RESPONSES.checkout.query };
+    if (
+      q.includes('checkout') &&
+      (q.includes('flow') || q.includes('request')) &&
+      !q.includes('fraud') &&
+      !q.includes('timeout')
+    ) {
+      return cloneAskResponse(
+        PRESET_ASK_RESPONSES.checkout,
+        trimmed || PRESET_ASK_RESPONSES.checkout.query
+      );
     }
     if (
       q.includes('changed most') ||
@@ -151,65 +415,123 @@ export const codeDnaService = {
       q.includes('six months') ||
       q.includes('churn')
     ) {
-      return { ...PRESET_ASK_RESPONSES.churn, query: rawQuery.trim() || PRESET_ASK_RESPONSES.churn.query };
+      return cloneAskResponse(
+        PRESET_ASK_RESPONSES.churn,
+        trimmed || PRESET_ASK_RESPONSES.churn.query
+      );
     }
 
-    // Deterministic grounded fallback search across seeded modules, commits, and ADRs
-    const terms = q.split(/[^a-z0-9_/-]+/).filter((t) => t.length >= 3);
+    // Deterministic grounded fallback search across seeded modules, files, symbols, commits, ADRs, and inferred conventions
+    const { terms, exactPhrases } = extractSearchTokens(q);
+    const hasSearchTokens = terms.length > 0 || exactPhrases.length > 0;
 
-    const matchedModules = SEED_MODULES.filter((m) =>
-      terms.some(
-        (t) =>
-          m.name.toLowerCase().includes(t) ||
-          m.description.toLowerCase().includes(t) ||
-          m.publicApis.some((a) => a.toLowerCase().includes(t))
-      )
-    ).slice(0, 4);
+    const rankAndFilter = <T>(
+      items: T[],
+      getHaystack: (item: T) => string,
+      getPrimary: (item: T) => string[],
+      limit: number
+    ): T[] => {
+      if (!hasSearchTokens) return [];
+      const scored = items
+        .map((item) => ({
+          item,
+          score: scoreTextMatch(
+            getHaystack(item).toLowerCase(),
+            terms,
+            exactPhrases,
+            getPrimary(item)
+          ),
+        }))
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score);
+      if (scored.length === 0) return [];
+      const topScore = scored[0].score;
+      // If a high-confidence exact identifier/phrase matched (>= 5), suppress weak generic noise
+      const minThreshold = topScore >= 5 ? 4 : 1;
+      return scored
+        .filter((entry) => entry.score >= minThreshold)
+        .slice(0, limit)
+        .map((entry) => entry.item);
+    };
 
-    const matchedCommits = SEED_COMMITS.filter((c) =>
-      terms.some(
-        (t) =>
-          c.title.toLowerCase().includes(t) ||
-          c.message.toLowerCase().includes(t) ||
-          c.changedFiles.some((f) => f.toLowerCase().includes(t))
-      )
-    ).slice(0, 3);
+    const matchedModules = rankAndFilter(
+      SEED_MODULES,
+      (m) =>
+        `${m.id} ${m.name} ${m.language} ${m.owner ?? ''} ${m.description} ${m.publicApis.join(' ')} ${m.databaseTables.join(' ')}`,
+      (m) => [m.id, m.name, ...m.publicApis, ...m.databaseTables],
+      4
+    );
 
-    const matchedDecisions = SEED_DECISIONS.filter((d) =>
-      terms.some(
-        (t) =>
-          d.title.toLowerCase().includes(t) ||
-          d.context.toLowerCase().includes(t) ||
-          d.documentedRationale.toLowerCase().includes(t)
-      )
-    ).slice(0, 2);
+    const matchedFiles = rankAndFilter(
+      SEED_FILES,
+      (f) => `${f.path} ${f.moduleId} ${f.summary} ${f.owner ?? ''} ${f.lastModifiedCommit}`,
+      (f) => [f.path, f.lastModifiedCommit],
+      3
+    );
+
+    const matchedSymbols = rankAndFilter(
+      SEED_SYMBOLS,
+      (s) => `${s.name} ${s.signature} ${s.filePath} ${s.summary}`,
+      (s) => [s.name, s.filePath],
+      3
+    );
+
+    const matchedCommits = rankAndFilter(
+      getSortedCommits(),
+      (c) =>
+        `${c.shortSha} ${c.sha} ${c.title} ${c.message} ${c.author} ${c.tag ?? ''} ${c.changedFiles.join(' ')} ${c.affectedModules.join(' ')}`,
+      (c) => [c.shortSha, c.sha, ...(c.tag ? [c.tag] : [])],
+      3
+    );
+
+    const matchedDecisions = rankAndFilter(
+      SEED_DECISIONS,
+      (d) =>
+        `${d.id} ${d.code} ${d.title} ${d.owner} ${d.context} ${d.documentedRationale} ${d.relatedModules.join(' ')} ${d.relatedFiles.join(' ')}`,
+      (d) => [d.id, d.code],
+      2
+    );
+
+    const matchedUndocumented = rankAndFilter(
+      SEED_UNDOCUMENTED_DECISIONS,
+      (u) =>
+        `${u.id} ${u.title} ${u.detectedFrom} ${u.observedPattern} ${u.inferredRationale} ${u.affectedModules.join(' ')} ${u.relatedFiles.join(' ')}`,
+      (u) => [u.id, u.title],
+      2
+    );
 
     const hasMatches =
-      matchedModules.length > 0 || matchedCommits.length > 0 || matchedDecisions.length > 0;
+      matchedModules.length > 0 ||
+      matchedFiles.length > 0 ||
+      matchedSymbols.length > 0 ||
+      matchedCommits.length > 0 ||
+      matchedDecisions.length > 0 ||
+      matchedUndocumented.length > 0;
 
     if (!hasMatches) {
+      askCounter += 1;
       return {
-        id: `ask-fallback-${Date.now()}`,
-        query: rawQuery.trim(),
+        id: `ask-fallback-${askCounter}`,
+        query: trimmed,
         createdAt: new Date().toISOString(),
-        conclusion: `No direct match for "${rawQuery.trim()}" was found in the seeded acme/commerce-api knowledge index. Try asking about validateUser(), JWT authentication, Redis checkout caching, the orders ↔ payments cycle, or checkout request flow.`,
+        conclusion: `No direct match for "${trimmed}" was found in the seeded acme/commerce-api knowledge index. Try asking about validateUser(), JWT authentication, Redis checkout caching, the orders ↔ payments cycle, or checkout request flow.`,
         confidence: 'Low',
         confidenceNote:
-          'Demo keyword & graph lookup found 0 matching symbols, ADRs, or commits. CodeDNA refuses to fabricate unsupported claims.',
+          'Demo keyword & graph lookup found 0 matching symbols, ADRs, files, or commits. CodeDNA refuses to fabricate unsupported claims.',
         assertions: [
           {
-            statement: `No documented evidence or symbol references matched "${rawQuery.trim()}" in the seeded snapshot.`,
+            statement: `No documented evidence or symbol references matched "${trimmed}" in the seeded snapshot.`,
             evidenceType: 'not_found',
           },
         ],
         reasoningSteps: [
-          'Searched 31 seeded modules, 12 indexed key files, 8 commits, and 5 ADRs.',
+          `Searched ${SEED_MODULES.length} seeded modules, ${SEED_FILES.length} indexed key files, ${SEED_SYMBOLS.length} symbols, ${SEED_COMMITS.length} commits, ${SEED_DECISIONS.length} ADRs, and ${SEED_UNDOCUMENTED_DECISIONS.length} inferred conventions.`,
           'Returned an explicit "Not found" status instead of inventing unverified rationale.',
         ],
         affectedComponents: [],
         evidence: [],
         retrievalTrace: [
-          { method: 'Keyword', used: true, hits: 0, latencyMs: 2, summary: '0 lexical hits in seeded modules/commits/ADRs.' },
+          { method: 'Keyword', used: true, hits: 0, latencyMs: 2, summary: '0 lexical hits in seeded modules/files/commits/ADRs.' },
           { method: 'Graph', used: true, hits: 0, latencyMs: 2, summary: 'No matching node or symbol anchor found.' },
           { method: 'Git history', used: true, hits: 0, latencyMs: 3, summary: 'No matching commit messages or changed files.' },
           { method: 'Vector', used: false, hits: 0, latencyMs: 0, summary: 'Live vector index disabled in local demo mode.' },
@@ -227,7 +549,16 @@ export const codeDnaService = {
         evidenceType: 'documented' as const,
         author: d.owner,
         date: d.date,
-        href: `/decisions?decision=${d.id}`,
+        href: `/decisions?decision=${encodeURIComponent(d.id)}`,
+      })),
+      ...matchedUndocumented.map((u) => ({
+        id: `ev-${u.id}`,
+        title: `Undocumented convention: ${u.title}`,
+        kind: 'graph_inference' as const,
+        reference: `${u.detectedFrom} · ${u.confidence} confidence`,
+        snippet: u.observedPattern,
+        evidenceType: 'inferred' as const,
+        href: '/decisions#undocumented',
       })),
       ...matchedCommits.map((c) => ({
         id: `ev-${c.shortSha}`,
@@ -238,8 +569,28 @@ export const codeDnaService = {
         evidenceType: 'documented' as const,
         author: c.author,
         date: c.date,
-        href: `/timeline?commit=${c.shortSha}`,
+        href: `/timeline?commit=${encodeURIComponent(c.shortSha)}`,
       })),
+      ...matchedFiles.map((f) => ({
+        id: `ev-${f.id}`,
+        title: f.path,
+        kind: 'file' as const,
+        reference: `${f.moduleId} · ${f.linesOfCode} LOC · last commit ${f.lastModifiedCommit}`,
+        snippet: f.summary,
+        evidenceType: 'documented' as const,
+        href: `/architecture?module=${encodeURIComponent(f.moduleId)}`,
+      })),
+      ...matchedSymbols
+        .filter((s) => !matchedFiles.some((f) => f.path === s.filePath))
+        .map((s) => ({
+          id: `ev-${s.id}`,
+          title: s.signature,
+          kind: 'file' as const,
+          reference: `${s.filePath}:${s.lineRange}`,
+          snippet: s.summary,
+          evidenceType: 'documented' as const,
+          href: `/architecture?module=${encodeURIComponent(s.moduleId)}`,
+        })),
       ...matchedModules.map((m) => ({
         id: `ev-${m.id}`,
         title: m.name,
@@ -251,12 +602,40 @@ export const codeDnaService = {
       })),
     ];
 
+    const componentModuleIds = new Set<string>();
+    const affectedComponents = [
+      ...matchedModules.map((m) => {
+        componentModuleIds.add(m.id);
+        return {
+          name: m.name,
+          moduleId: m.id,
+          role: `${m.language} · ${m.owner ?? 'Unassigned'}`,
+          href: `/architecture?module=${encodeURIComponent(m.id)}`,
+        };
+      }),
+      ...matchedFiles
+        .filter((f) => !componentModuleIds.has(f.moduleId))
+        .map((f) => {
+          componentModuleIds.add(f.moduleId);
+          return {
+            name: f.path,
+            moduleId: f.moduleId,
+            role: `${f.language} · ${f.linesOfCode} LOC`,
+            href: `/architecture?module=${encodeURIComponent(f.moduleId)}`,
+          };
+        }),
+    ];
+
+    askCounter += 1;
     return {
-      id: `ask-query-${Date.now()}`,
-      query: rawQuery.trim(),
+      id: `ask-query-${askCounter}`,
+      query: trimmed,
       createdAt: new Date().toISOString(),
-      conclusion: `Found ${matchedModules.length} related module(s), ${matchedCommits.length} commit(s), and ${matchedDecisions.length} ADR(s) in the seeded acme/commerce-api repository matching "${rawQuery.trim()}".`,
-      confidence: matchedDecisions.length > 0 || matchedCommits.length > 0 ? 'Medium' : 'Low',
+      conclusion: `Found ${matchedModules.length} module(s), ${matchedFiles.length + matchedSymbols.length} file/symbol match(es), ${matchedCommits.length} commit(s), and ${matchedDecisions.length} ADR(s) in the seeded acme/commerce-api repository matching "${trimmed}".`,
+      confidence:
+        matchedDecisions.length > 0 || matchedCommits.length > 0 || matchedSymbols.length > 0
+          ? 'Medium'
+          : 'Low',
       confidenceNote:
         'Synthesized deterministically from seeded keyword & graph matches in demo mode.',
       assertions: [
@@ -268,6 +647,14 @@ export const codeDnaService = {
               },
             ]
           : []),
+        ...(matchedFiles.length > 0 || matchedSymbols.length > 0
+          ? [
+              {
+                statement: `Indexed artifacts: ${[...matchedSymbols.map((s) => s.name), ...matchedFiles.map((f) => f.path)].join(', ')}.`,
+                evidenceType: 'documented' as const,
+              },
+            ]
+          : []),
         ...(matchedDecisions.length > 0
           ? [
               {
@@ -275,23 +662,25 @@ export const codeDnaService = {
                 evidenceType: 'documented' as const,
               },
             ]
-          : [
-              {
-                statement: 'No formal ADR specifically addresses this query in the seeded repository.',
-                evidenceType: 'not_found' as const,
-              },
-            ]),
+          : matchedUndocumented.length > 0
+            ? [
+                {
+                  statement: `Inferred undocumented convention: ${matchedUndocumented.map((u) => u.title).join(', ')}.`,
+                  evidenceType: 'inferred' as const,
+                },
+              ]
+            : [
+                {
+                  statement: 'No formal ADR specifically addresses this query in the seeded repository.',
+                  evidenceType: 'not_found' as const,
+                },
+              ]),
       ],
       reasoningSteps: [
         `Extracted search terms: ${terms.join(', ')}.`,
-        `Matched ${matchedModules.length} module(s), ${matchedCommits.length} commit(s), and ${matchedDecisions.length} ADR(s).`,
+        `Matched ${matchedModules.length} module(s), ${matchedFiles.length} file(s), ${matchedSymbols.length} symbol(s), ${matchedCommits.length} commit(s), ${matchedDecisions.length} ADR(s), and ${matchedUndocumented.length} inferred convention(s).`,
       ],
-      affectedComponents: matchedModules.map((m) => ({
-        name: m.name,
-        moduleId: m.id,
-        role: `${m.language} · ${m.owner ?? 'Unassigned'}`,
-        href: `/architecture?module=${encodeURIComponent(m.id)}`,
-      })),
+      affectedComponents,
       evidence,
       retrievalTrace: [
         {
@@ -303,10 +692,10 @@ export const codeDnaService = {
         },
         {
           method: 'Graph',
-          used: matchedModules.length > 0,
-          hits: matchedModules.length,
+          used: matchedModules.length > 0 || matchedSymbols.length > 0,
+          hits: matchedModules.length + matchedSymbols.length,
           latencyMs: 3,
-          summary: 'Resolved module metadata and public API boundaries.',
+          summary: 'Resolved module metadata, symbols, and public API boundaries.',
         },
         {
           method: 'Git history',
@@ -327,7 +716,7 @@ export const codeDnaService = {
   },
 
   async getImpactTargets(): Promise<ImpactTarget[]> {
-    return IMPACT_TARGETS;
+    return IMPACT_TARGETS.map((t) => ({ ...t }));
   },
 
   async runImpactAnalysis(
@@ -346,8 +735,19 @@ export const codeDnaService = {
     // TODO(api): replace with GET /repositories/:id/decisions
     await delay(110);
     return {
-      decisions: SEED_DECISIONS,
-      undocumented: SEED_UNDOCUMENTED_DECISIONS,
+      decisions: SEED_DECISIONS.map((d) => ({
+        ...d,
+        relatedModules: [...d.relatedModules],
+        relatedFiles: [...d.relatedFiles],
+        alternativesConsidered: d.alternativesConsidered.map((a) => ({ ...a })),
+        consequences: [...d.consequences],
+        laterRelatedCommits: [...d.laterRelatedCommits],
+      })),
+      undocumented: SEED_UNDOCUMENTED_DECISIONS.map((u) => ({
+        ...u,
+        affectedModules: [...u.affectedModules],
+        relatedFiles: [...u.relatedFiles],
+      })),
     };
   },
 
@@ -357,8 +757,19 @@ export const codeDnaService = {
   }> {
     await delay(100);
     return {
-      steps: ONBOARDING_STEPS,
-      modules: SEED_MODULES,
+      steps: ONBOARDING_STEPS.map((s) => ({
+        ...s,
+        objectives: [...s.objectives],
+        artifacts: s.artifacts.map((a) => ({ ...a })),
+      })),
+      modules: SEED_MODULES.map((m) => ({
+        ...m,
+        publicApis: [...m.publicApis],
+        databaseTables: [...m.databaseTables],
+        testSuites: [...m.testSuites],
+        linkedAdrIds: [...m.linkedAdrIds],
+        position: { ...m.position },
+      })),
     };
   },
 
@@ -391,35 +802,50 @@ export const codeDnaService = {
       keywords: `${f.path} ${f.summary}`,
     }));
 
-    const symbols: SearchHit[] = SEED_SYMBOLS.map((s) => ({
-      id: `sym-${s.id}`,
-      kind: 'symbol',
-      title: s.name,
-      subtitle: `${s.filePath}:${s.lineRange}`,
-      href: IMPACT_TARGETS.some((t) => s.id.includes(t.id) || t.symbolName.toLowerCase().includes(s.name.toLowerCase()))
-        ? `/impact?target=${encodeURIComponent(
-            IMPACT_TARGETS.find((t) => t.symbolName.toLowerCase().includes(s.name.toLowerCase()))?.id ?? 'validateUser'
-          )}`
-        : `/architecture?module=${encodeURIComponent(s.moduleId)}`,
-      keywords: `${s.name} ${s.signature} ${s.filePath} ${s.summary}`,
-    }));
+    const symbols: SearchHit[] = SEED_SYMBOLS.map((s) => {
+      const impactTarget = IMPACT_TARGETS.find(
+        (t) =>
+          s.id === `sym-${t.id}` ||
+          t.symbolName.replace(/\(\)$/, '').toLowerCase() === s.name.toLowerCase()
+      );
+      return {
+        id: s.id,
+        kind: 'symbol',
+        title: s.name,
+        subtitle: `${s.filePath}:${s.lineRange}`,
+        href: impactTarget
+          ? `/impact?target=${encodeURIComponent(impactTarget.id)}`
+          : `/architecture?module=${encodeURIComponent(s.moduleId)}`,
+        keywords: `${s.name} ${s.signature} ${s.filePath} ${s.summary}`,
+      };
+    });
 
-    const decisions: SearchHit[] = SEED_DECISIONS.map((d) => ({
-      id: `adr-${d.id}`,
-      kind: 'decision',
-      title: `${d.code}: ${d.title}`,
-      subtitle: `${d.status} · ${d.date} · ${d.owner}`,
-      href: `/decisions?decision=${d.id}`,
-      keywords: `${d.code} ${d.title} ${d.context} ${d.relatedModules.join(' ')}`,
-    }));
+    const decisions: SearchHit[] = [
+      ...SEED_DECISIONS.map((d) => ({
+        id: d.id,
+        kind: 'decision' as const,
+        title: `${d.code}: ${d.title}`,
+        subtitle: `${d.status} · ${d.date} · ${d.owner}`,
+        href: `/decisions?decision=${encodeURIComponent(d.id)}`,
+        keywords: `${d.code} ${d.title} ${d.context} ${d.relatedModules.join(' ')}`,
+      })),
+      ...SEED_UNDOCUMENTED_DECISIONS.map((u) => ({
+        id: u.id,
+        kind: 'decision' as const,
+        title: `Undocumented: ${u.title}`,
+        subtitle: `Inferred (${u.confidence}) · ${u.affectedModules.slice(0, 2).join(', ')}`,
+        href: '/decisions#undocumented',
+        keywords: `${u.title} ${u.detectedFrom} ${u.observedPattern} ${u.affectedModules.join(' ')}`,
+      })),
+    ];
 
-    const commits: SearchHit[] = SEED_COMMITS.map((c) => ({
+    const commits: SearchHit[] = getSortedCommits().map((c) => ({
       id: `commit-${c.shortSha}`,
       kind: 'commit',
       title: `${c.shortSha} — ${c.title}`,
       subtitle: `${c.date} · ${c.author}`,
-      href: `/timeline?commit=${c.shortSha}`,
-      keywords: `${c.shortSha} ${c.title} ${c.message} ${c.affectedModules.join(' ')}`,
+      href: `/timeline?commit=${encodeURIComponent(c.shortSha)}`,
+      keywords: `${c.shortSha} ${c.sha} ${c.title} ${c.message} ${c.affectedModules.join(' ')}`,
     }));
 
     return [...pages, ...symbols, ...modules, ...files, ...decisions, ...commits];
