@@ -2,6 +2,87 @@ import type { CommitRecord } from '@/lib/types/codedna';
 
 export const SEED_COMMITS: CommitRecord[] = [
   {
+    sha: 'f31c88d12b490c1a55e87a11b9c230e4',
+    shortSha: 'f31c88d',
+    date: '2026-10-03',
+    author: 'Devon Brooks',
+    authorRole: 'Senior Platform Engineer',
+    title: 'Integrate Python fraud scoring into CheckoutOrchestrator',
+    message:
+      'feat(checkout): call modules/fraud score_checkout_risk() before Stripe capture and record risk_decisions',
+    category: 'orders',
+    changedFiles: [
+      'modules/checkout/orchestrator.ts',
+      'modules/fraud/scorer.py',
+      'tests/integration/checkout-flow.spec.ts',
+    ],
+    affectedModules: ['modules/checkout', 'modules/fraud', 'infrastructure/database', 'tests'],
+    affectedTests: ['tests/integration/checkout-flow.spec.ts', 'tests/unit/fraud/test_scoring.py'],
+    linkedAdrIds: ['adr-004'],
+    consequence:
+      'High-risk checkouts are challenged or declined prior to Stripe payment authorization.',
+    inferredImpact:
+      'Increases checkout critical-path fan-out and couples checkout availability to an unowned Python module.',
+    confidence: 'medium',
+    diff: {
+      addedModules: [],
+      removedModules: [],
+      changedModules: ['modules/checkout', 'modules/fraud'],
+      addedEdges: [
+        {
+          from: 'modules/checkout',
+          to: 'modules/fraud',
+          type: 'calls',
+          reason: 'CheckoutOrchestrator invokes score_checkout_risk() prior to payment capture.',
+        },
+      ],
+      removedEdges: [],
+      beforeSummary: 'CheckoutOrchestrator proceeded directly from order creation to StripeGatewayAdapter.charge().',
+      afterSummary: 'CheckoutOrchestrator scores velocity/device signals via modules/fraud before charging.',
+    },
+  },
+  {
+    sha: '91f2e087a1c44b89c3e1092a4f8b2d11',
+    shortSha: '91f2e08',
+    date: '2026-08-22',
+    author: 'Priya Nair',
+    authorRole: 'Principal Payments Engineer',
+    title: 'Harden Stripe webhook idempotency & add refund callback',
+    message:
+      'fix(payments): enforce payment_ledger idempotency key and synchronize paid state back to OrderService',
+    category: 'payments',
+    changedFiles: [
+      'modules/payments/webhook-handler.ts',
+      'modules/payments/stripe-adapter.ts',
+      'modules/orders/order-service.ts',
+      'tests/integration/stripe-webhook.spec.ts',
+    ],
+    affectedModules: ['modules/payments', 'modules/orders', 'infrastructure/database', 'tests'],
+    affectedTests: ['tests/integration/stripe-webhook.spec.ts', 'tests/unit/payments/idempotency.test.ts'],
+    linkedAdrIds: ['adr-004'],
+    consequence:
+      'Eliminated duplicate charge retries on webhook redelivery, at the cost of a direct call back into OrderService.markOrderPaid().',
+    inferredImpact:
+      'Static import graph confirms this commit completed the bidirectional cycle between modules/orders and modules/payments.',
+    confidence: 'high',
+    diff: {
+      addedModules: [],
+      removedModules: [],
+      changedModules: ['modules/payments', 'modules/orders'],
+      addedEdges: [
+        {
+          from: 'modules/payments',
+          to: 'modules/orders',
+          type: 'calls',
+          reason: 'Stripe webhook handler invokes OrderService.markOrderPaid() directly.',
+        },
+      ],
+      removedEdges: [],
+      beforeSummary: 'Webhook handler updated payment_intents only; orders polled payment status.',
+      afterSummary: 'Webhook handler directly invokes OrderService.markOrderPaid(), creating an orders ↔ payments cycle.',
+    },
+  },
+  {
     sha: 'a74c9038e2b14a79901f2d904c2a1b8e',
     shortSha: 'a74c903',
     date: '2026-06-15',
@@ -53,87 +134,6 @@ export const SEED_COMMITS: CommitRecord[] = [
       removedEdges: [],
       beforeSummary: 'Stateless 24h JWT access tokens without server-side revocation or rotation.',
       afterSummary: '15m short-lived JWTs paired with rotating PostgreSQL refresh_tokens and Redis JTI revocation.',
-    },
-  },
-  {
-    sha: '91f2e087a1c44b89c3e1092a4f8b2d11',
-    shortSha: '91f2e08',
-    date: '2026-08-22',
-    author: 'Priya Nair',
-    authorRole: 'Principal Payments Engineer',
-    title: 'Harden Stripe webhook idempotency & add refund callback',
-    message:
-      'fix(payments): enforce payment_ledger idempotency key and synchronize paid state back to OrderService',
-    category: 'payments',
-    changedFiles: [
-      'modules/payments/webhook-handler.ts',
-      'modules/payments/stripe-adapter.ts',
-      'modules/orders/order-service.ts',
-      'tests/integration/stripe-webhook.spec.ts',
-    ],
-    affectedModules: ['modules/payments', 'modules/orders', 'infrastructure/database', 'tests'],
-    affectedTests: ['tests/integration/stripe-webhook.spec.ts', 'tests/unit/payments/idempotency.test.ts'],
-    linkedAdrIds: ['adr-004'],
-    consequence:
-      'Eliminated duplicate charge retries on webhook redelivery, at the cost of a direct call back into OrderService.markOrderPaid().',
-    inferredImpact:
-      'Static import graph confirms this commit completed the bidirectional cycle between modules/orders and modules/payments.',
-    confidence: 'high',
-    diff: {
-      addedModules: [],
-      removedModules: [],
-      changedModules: ['modules/payments', 'modules/orders'],
-      addedEdges: [
-        {
-          from: 'modules/payments',
-          to: 'modules/orders',
-          type: 'calls',
-          reason: 'Stripe webhook handler invokes OrderService.markOrderPaid() directly.',
-        },
-      ],
-      removedEdges: [],
-      beforeSummary: 'Webhook handler updated payment_intents only; orders polled payment status.',
-      afterSummary: 'Webhook handler directly invokes OrderService.markOrderPaid(), creating an orders ↔ payments cycle.',
-    },
-  },
-  {
-    sha: 'f31c88d12b490c1a55e87a11b9c230e4',
-    shortSha: 'f31c88d',
-    date: '2026-10-03',
-    author: 'Devon Brooks',
-    authorRole: 'Senior Platform Engineer',
-    title: 'Integrate Python fraud scoring into CheckoutOrchestrator',
-    message:
-      'feat(checkout): call modules/fraud score_checkout_risk() before Stripe capture and record risk_decisions',
-    category: 'orders',
-    changedFiles: [
-      'modules/checkout/orchestrator.ts',
-      'modules/fraud/scorer.py',
-      'tests/integration/checkout-flow.spec.ts',
-    ],
-    affectedModules: ['modules/checkout', 'modules/fraud', 'infrastructure/database', 'tests'],
-    affectedTests: ['tests/integration/checkout-flow.spec.ts', 'tests/unit/fraud/test_scoring.py'],
-    linkedAdrIds: ['adr-004'],
-    consequence:
-      'High-risk checkouts are challenged or declined prior to Stripe payment authorization.',
-    inferredImpact:
-      'Increases checkout critical-path fan-out to 6 modules and couples checkout availability to an unowned Python module.',
-    confidence: 'medium',
-    diff: {
-      addedModules: [],
-      removedModules: [],
-      changedModules: ['modules/checkout', 'modules/fraud'],
-      addedEdges: [
-        {
-          from: 'modules/checkout',
-          to: 'modules/fraud',
-          type: 'calls',
-          reason: 'CheckoutOrchestrator invokes score_checkout_risk() prior to payment capture.',
-        },
-      ],
-      removedEdges: [],
-      beforeSummary: 'CheckoutOrchestrator proceeded directly from order creation to StripeGatewayAdapter.charge().',
-      afterSummary: 'CheckoutOrchestrator scores velocity/device signals via modules/fraud before charging.',
     },
   },
   {
@@ -249,7 +249,7 @@ export const SEED_COMMITS: CommitRecord[] = [
       'modules/cart/cart-service.ts',
       'tests/unit/cache/redis-session.test.ts',
     ],
-    affectedModules: ['infrastructure/cache', 'modules/checkout', 'modules/cart', 'tests'],
+    affectedModules: ['infrastructure/cache', 'modules/checkout', 'modules/cart', 'infrastructure/database', 'tests'],
     affectedTests: ['tests/unit/cache/redis-session.test.ts'],
     linkedAdrIds: ['adr-001'],
     consequence:

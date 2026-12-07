@@ -942,7 +942,7 @@ export const SEED_FILES: FileRecord[] = [
     linesOfCode: 148,
     summary: 'Typed Redis client wrapper for checkout sessions, rate limits, and JTI blocklists.',
     owner: 'Devon Brooks',
-    lastModifiedCommit: '8f3d21b',
+    lastModifiedCommit: 'a74c903',
   },
   {
     id: 'file-order-service',
@@ -952,7 +952,7 @@ export const SEED_FILES: FileRecord[] = [
     linesOfCode: 242,
     summary: 'Order creation, state transitions, and refund delegation into modules/payments.',
     owner: 'Devon Brooks',
-    lastModifiedCommit: 'b58e12a',
+    lastModifiedCommit: '91f2e08',
   },
   {
     id: 'file-payment-webhook',
@@ -982,7 +982,7 @@ export const SEED_FILES: FileRecord[] = [
     linesOfCode: 210,
     summary: 'Computes transaction risk score from velocity features and card BIN metadata.',
     owner: null,
-    lastModifiedCommit: 'd12a77c',
+    lastModifiedCommit: 'f31c88d',
   },
   {
     id: 'file-auth-routes',
@@ -993,6 +993,16 @@ export const SEED_FILES: FileRecord[] = [
     linesOfCode: 132,
     summary: 'Exposes /api/v1/auth/login, /register, and /refresh HTTP endpoints.',
     lastModifiedCommit: 'a74c903',
+  },
+  {
+    id: 'file-app-error',
+    path: 'packages/shared-errors/app-error.ts',
+    moduleId: 'packages/shared-errors',
+    language: 'TypeScript',
+    linesOfCode: 76,
+    summary: 'Defines AppError, ValidationError, and UnauthorizedError domain exceptions.',
+    owner: 'Elena Vance',
+    lastModifiedCommit: 'd12a77c',
   },
 ];
 
