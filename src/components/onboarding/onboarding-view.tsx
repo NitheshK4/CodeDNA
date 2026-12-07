@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -21,55 +21,123 @@ import { cn } from '@/lib/utils';
 
 const ONBOARDING_STORAGE_KEY = 'codedna:onboarding-completed';
 
+function sanitizeCompletedIds(raw: unknown, validStepIds: Set<string>): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && validStepIds.has(item) && !seen.has(item)) {
+      seen.add(item);
+      valid.push(item);
+    }
+  }
+  return valid;
+}
+
 export function OnboardingView() {
-  const { pushToast } = useApp();
+  const { pushToast, demoResetVersion } = useApp();
   const [steps, setSteps] = useState<OnboardingStep[]>([]);
   const [modules, setModules] = useState<ModuleRecord[]>([]);
   const [completedIds, setCompletedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [prevDemoResetVersion, setPrevDemoResetVersion] = useState(demoResetVersion);
+  const mountedRef = useRef(false);
+
+  if (demoResetVersion !== prevDemoResetVersion) {
+    setPrevDemoResetVersion(demoResetVersion);
+    setCompletedIds([]);
+  }
 
   useEffect(() => {
-    let active = true;
-    codeDnaService.getOnboardingData().then((res) => {
-      if (!active) return;
-      try {
-        const saved = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) setCompletedIds(parsed);
-        }
-      } catch {
-        // ignore
-      }
-      setSteps(res.steps);
-      setModules(res.modules);
-      setLoading(false);
-    });
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
 
-  const toggleStep = (stepId: string, title: string) => {
-    setCompletedIds((prev) => {
-      const isRemoving = prev.includes(stepId);
-      const next = isRemoving
-        ? prev.filter((id) => id !== stepId)
-        : [...prev, stepId];
+  const applyOnboardingData = useCallback(
+    (res: { steps: OnboardingStep[]; modules: ModuleRecord[] }) => {
+      const validIds = new Set(res.steps.map((s) => s.id));
+      let restored: string[] = [];
       try {
-        window.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify(next));
+        const saved = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+        if (saved) {
+          restored = sanitizeCompletedIds(JSON.parse(saved), validIds);
+          window.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify(restored));
+        }
       } catch {
-        // ignore
+        // ignore storage errors
       }
-      if (!isRemoving) {
-        pushToast({
-          title: `Completed: ${title}`,
-          description: `${next.length} of ${steps.length} onboarding steps complete.`,
-          variant: 'success',
-        });
-      }
-      return next;
-    });
+      setLoadError(null);
+      setCompletedIds(restored);
+      setSteps(res.steps);
+      setModules(res.modules);
+      setLoading(false);
+    },
+    []
+  );
+
+  const retryLoad = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    codeDnaService
+      .getOnboardingData()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        applyOnboardingData(res);
+      })
+      .catch((err) => {
+        if (!mountedRef.current) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load onboarding steps.'
+        );
+        setLoading(false);
+      });
+  }, [applyOnboardingData]);
+
+  useEffect(() => {
+    let active = true;
+    codeDnaService
+      .getOnboardingData()
+      .then((res) => {
+        if (!active || !mountedRef.current) return;
+        applyOnboardingData(res);
+      })
+      .catch((err) => {
+        if (!active || !mountedRef.current) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load onboarding steps.'
+        );
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyOnboardingData]);
+
+  const validStepIds = useMemo(() => new Set(steps.map((s) => s.id)), [steps]);
+
+  const toggleStep = (stepId: string, title: string) => {
+    const isRemoving = completedIds.includes(stepId);
+    const next = isRemoving
+      ? completedIds.filter((id) => id !== stepId)
+      : Array.from(new Set([...completedIds, stepId])).filter((id) =>
+          validStepIds.has(id)
+        );
+    setCompletedIds(next);
+    try {
+      window.localStorage.setItem(ONBOARDING_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    if (!isRemoving) {
+      pushToast({
+        title: `Completed: ${title}`,
+        description: `${next.length} of ${steps.length} onboarding steps complete.`,
+        variant: 'success',
+      });
+    }
   };
 
   const resetProgress = () => {
@@ -85,6 +153,11 @@ export function OnboardingView() {
     });
   };
 
+  const completedCount = useMemo(
+    () => steps.filter((s) => completedIds.includes(s.id)).length,
+    [completedIds, steps]
+  );
+
   const totalMinutes = useMemo(
     () => steps.reduce((acc, s) => acc + s.estimatedMinutes, 0),
     [steps]
@@ -99,8 +172,10 @@ export function OnboardingView() {
   );
 
   const progressPct =
-    steps.length > 0 ? Math.round((completedIds.length / steps.length) * 100) : 0;
-  const allCompleted = steps.length > 0 && completedIds.length === steps.length;
+    steps.length > 0
+      ? Math.min(100, Math.max(0, Math.round((completedCount / steps.length) * 100)))
+      : 0;
+  const allCompleted = steps.length > 0 && completedCount === steps.length;
 
   const groupedModules = useMemo(() => {
     const groups: Record<string, ModuleRecord[]> = {
@@ -112,9 +187,10 @@ export function OnboardingView() {
       tests: [],
     };
     for (const m of modules) {
-      groups[m.layer]?.push(m);
+      if (!groups[m.layer]) groups[m.layer] = [];
+      groups[m.layer].push(m);
     }
-    return groups;
+    return Object.entries(groups).filter(([, items]) => items.length > 0);
   }, [modules]);
 
   if (loading) {
@@ -124,6 +200,26 @@ export function OnboardingView() {
         <SkeletonBlock className="h-44 w-full" />
         <SkeletonBlock className="h-44 w-full" />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <SurfaceCard className="p-6 text-center">
+        <div role="alert" className="space-y-3">
+          <p className="text-sm font-medium text-rose-300">
+            Failed to load onboarding guide
+          </p>
+          <p className="text-xs text-slate-400">{loadError}</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            Retry
+          </button>
+        </div>
+      </SurfaceCard>
     );
   }
 
@@ -140,22 +236,24 @@ export function OnboardingView() {
               </h1>
             </div>
             <p className="text-xs text-slate-400">
-              A 5-step curated walkthrough of system boundaries, checkout flow, auth evolution, known cycles, and safe change simulation (~{totalMinutes} min total).
+              A {steps.length}-step curated walkthrough of system boundaries, checkout flow, auth evolution, known cycles, and safe change simulation (~{totalMinutes} min total).
             </p>
           </div>
 
           <div className="flex items-center gap-4">
             <div className="text-right">
               <div className="font-mono text-sm font-semibold text-cyan-300">
-                {completedIds.length} / {steps.length} complete ({progressPct}%)
+                {completedCount} / {steps.length} complete ({progressPct}%)
               </div>
               <div className="font-mono text-[11px] text-slate-400">
-                {remainingMinutes === 0
+                {allCompleted
                   ? 'All reading complete'
-                  : `~${remainingMinutes} min remaining`}
+                  : steps.length === 0
+                    ? 'No onboarding steps configured'
+                    : `~${remainingMinutes} min remaining`}
               </div>
             </div>
-            {completedIds.length > 0 && (
+            {completedCount > 0 && (
               <button
                 type="button"
                 onClick={resetProgress}
@@ -168,9 +266,16 @@ export function OnboardingView() {
           </div>
         </div>
 
-        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          role="progressbar"
+          aria-label="Onboarding completion progress"
+          aria-valuenow={progressPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-800"
+        >
           <div
-            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-all duration-300"
+            className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400 transition-all duration-300 motion-reduce:transition-none"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -205,8 +310,8 @@ export function OnboardingView() {
               </h2>
               <p className="mt-0.5 text-xs text-slate-400">
                 {allCompleted
-                  ? 'You have completed all 5 acme/commerce-api architecture steps. Run an Impact Analysis check before opening your first PR.'
-                  : 'Complete the 5 steps below to build a working mental model of acme/commerce-api before touching production code.'}
+                  ? `You have completed all ${steps.length} acme/commerce-api architecture steps. Run an Impact Analysis check before opening your first PR.`
+                  : `Complete the ${steps.length} steps below to build a working mental model of acme/commerce-api before touching production code.`}
               </p>
             </div>
           </div>
@@ -344,7 +449,7 @@ export function OnboardingView() {
         </div>
 
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {Object.entries(groupedModules).map(([layer, items]) => (
+          {groupedModules.map(([layer, items]) => (
             <div
               key={layer}
               className="rounded-lg border border-slate-800 bg-[#0b0f16] p-3.5 space-y-2"

@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   Calendar,
   CheckCircle2,
@@ -16,7 +17,9 @@ import {
   Search,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
+import { useApp } from '@/components/providers/app-context';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import {
   draftAdrFromUndocumented,
@@ -35,28 +38,87 @@ import { cn, formatShortDate } from '@/lib/utils';
 export function DecisionsView() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { pushToast } = useApp();
 
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [undocumented, setUndocumented] = useState<UndocumentedDecision[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
-  const selectedId = searchParams.get('decision') ?? 'adr-001';
+  const mountedRef = useRef(false);
+  const rawDecisionParam = (
+    searchParams.get('decision') ??
+    searchParams.get('adr') ??
+    'adr-001'
+  )
+    .trim()
+    .toLowerCase();
 
   useEffect(() => {
-    let active = true;
-    codeDnaService.getDecisionsData().then((res) => {
-      if (active) {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const retryLoad = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    codeDnaService
+      .getDecisionsData()
+      .then((res) => {
+        if (!mountedRef.current) return;
         setDecisions(res.decisions);
         setUndocumented(res.undocumented);
         setLoading(false);
-      }
-    });
+      })
+      .catch((err) => {
+        if (!mountedRef.current) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load architecture decisions.'
+        );
+        setLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    codeDnaService
+      .getDecisionsData()
+      .then((res) => {
+        if (!active || !mountedRef.current) return;
+        setLoadError(null);
+        setDecisions(res.decisions);
+        setUndocumented(res.undocumented);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active || !mountedRef.current) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to load architecture decisions.'
+        );
+        setLoading(false);
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (loading || loadError || typeof window === 'undefined') return;
+    if (window.location.hash !== '#undocumented') return;
+    const section = document.getElementById('undocumented');
+    if (!section) return;
+    const prefersReducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    section.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  }, [loading, loadError]);
 
   const filteredDecisions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -67,20 +129,64 @@ export function DecisionsView() {
         d.code.toLowerCase().includes(q) ||
         d.title.toLowerCase().includes(q) ||
         d.context.toLowerCase().includes(q) ||
+        d.documentedRationale.toLowerCase().includes(q) ||
+        d.owner.toLowerCase().includes(q) ||
         d.relatedModules.some((m) => m.toLowerCase().includes(q)) ||
-        d.owner.toLowerCase().includes(q)
+        d.relatedFiles.some((f) => f.toLowerCase().includes(q)) ||
+        d.consequences.some((c) => c.toLowerCase().includes(q)) ||
+        d.alternativesConsidered.some(
+          (a) =>
+            a.option.toLowerCase().includes(q) ||
+            a.rejectedReason.toLowerCase().includes(q)
+        )
       );
     });
   }, [decisions, search, statusFilter]);
 
   const selectedDecision = useMemo(() => {
+    if (filteredDecisions.length === 0) return null;
     return (
-      decisions.find((d) => d.id === selectedId) ??
+      filteredDecisions.find(
+        (d) =>
+          d.id.toLowerCase() === rawDecisionParam ||
+          d.code.toLowerCase() === rawDecisionParam
+      ) ??
       filteredDecisions[0] ??
-      decisions[0] ??
       null
     );
-  }, [decisions, filteredDecisions, selectedId]);
+  }, [filteredDecisions, rawDecisionParam]);
+
+  const maxAdrNumber = useMemo(() => {
+    return decisions.reduce((max, d) => {
+      const match = /^ADR-(\d+)$/i.exec(d.code);
+      const parsed = match ? Number.parseInt(match[1], 10) : 0;
+      return Math.max(max, parsed);
+    }, decisions.length);
+  }, [decisions]);
+
+  const handleDownloadMarkdown = useCallback(
+    (filename: string, content: string, label: string) => {
+      const downloaded = triggerTextDownload(
+        filename,
+        content,
+        'text/markdown;charset=utf-8'
+      );
+      if (!downloaded) {
+        pushToast({
+          title: 'Download failed',
+          description: `Unable to export ${filename} in this browser environment.`,
+          variant: 'warning',
+        });
+        return;
+      }
+      pushToast({
+        title: `Downloaded ${filename}`,
+        description: label,
+        variant: 'success',
+      });
+    },
+    [pushToast]
+  );
 
   if (loading) {
     return (
@@ -91,6 +197,26 @@ export function DecisionsView() {
           <SkeletonBlock className="h-[460px] lg:col-span-7" />
         </div>
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <SurfaceCard className="p-6 text-center">
+        <div role="alert" className="space-y-3">
+          <p className="text-sm font-medium text-rose-300">
+            Failed to load architecture decisions
+          </p>
+          <p className="text-xs text-slate-400">{loadError}</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            Retry
+          </button>
+        </div>
+      </SurfaceCard>
     );
   }
 
@@ -112,7 +238,7 @@ export function DecisionsView() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-[220px] flex-1">
             <Search
-              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500"
+              className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400"
               aria-hidden="true"
             />
             <label htmlFor="adr-search" className="visually-hidden">
@@ -120,16 +246,26 @@ export function DecisionsView() {
             </label>
             <input
               id="adr-search"
-              type="search"
+              type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search Redis, JWT, inventory, modules, or owner..."
-              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500"
+              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-8 text-xs text-slate-100 placeholder:text-slate-400"
             />
+            {search.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search query"
+                className="absolute right-2 top-1.5 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5" role="group" aria-label="ADR status filter">
-            {['all', 'Accepted', 'Needs Review'].map((status) => (
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="ADR status filter">
+            {['all', 'Accepted', 'Needs Review', 'Superseded'].map((status) => (
               <button
                 key={status}
                 type="button"
@@ -153,8 +289,22 @@ export function DecisionsView() {
       <div className="grid gap-4 lg:grid-cols-12">
         <div className="space-y-2.5 lg:col-span-5">
           {filteredDecisions.length === 0 ? (
-            <SurfaceCard className="p-6 text-center text-xs text-slate-400">
-              No ADRs matched &ldquo;{search}&rdquo;.
+            <SurfaceCard className="p-6 text-center space-y-2.5">
+              <p className="text-xs text-slate-400">
+                {search.trim()
+                  ? `No ADRs matched “${search.trim()}”${statusFilter !== 'all' ? ` in ${statusFilter}` : ''}.`
+                  : `No ${statusFilter === 'all' ? '' : `${statusFilter} `}ADRs found.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setStatusFilter('all');
+                }}
+                className="inline-flex items-center rounded border border-slate-700 bg-[#0b0f16] px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-500/45"
+              >
+                Clear filters
+              </button>
             </SurfaceCard>
           ) : (
             filteredDecisions.map((adr) => {
@@ -163,8 +313,11 @@ export function DecisionsView() {
                 <button
                   key={adr.id}
                   type="button"
+                  aria-current={active ? 'true' : undefined}
                   onClick={() => {
-                    router.replace(`/decisions?decision=${adr.id}`, { scroll: false });
+                    router.replace(`/decisions?decision=${encodeURIComponent(adr.id)}`, {
+                      scroll: false,
+                    });
                   }}
                   className={cn(
                     'w-full rounded-lg border p-4 text-left transition-colors',
@@ -182,11 +335,15 @@ export function DecisionsView() {
                         'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium',
                         adr.status === 'Accepted'
                           ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
-                          : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                          : adr.status === 'Superseded'
+                            ? 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-300'
                       )}
                     >
                       {adr.status === 'Accepted' ? (
                         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      ) : adr.status === 'Superseded' ? (
+                        <Archive className="h-3 w-3" aria-hidden="true" />
                       ) : (
                         <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                       )}
@@ -250,6 +407,7 @@ export function DecisionsView() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <CopyButton
+                      key={selectedDecision.id}
                       value={formatDecisionMarkdown(selectedDecision)}
                       label="Copy Markdown"
                       size="xs"
@@ -257,10 +415,10 @@ export function DecisionsView() {
                     <button
                       type="button"
                       onClick={() =>
-                        triggerTextDownload(
+                        handleDownloadMarkdown(
                           `${selectedDecision.code.toLowerCase()}.md`,
                           formatDecisionMarkdown(selectedDecision),
-                          'text/markdown;charset=utf-8'
+                          `Saved ${selectedDecision.code} architecture decision record.`
                         )
                       }
                       className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700/90 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
@@ -356,7 +514,7 @@ export function DecisionsView() {
                         key={f}
                         className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400"
                       >
-                        <FileCode2 className="h-3 w-3 text-slate-500" aria-hidden="true" />
+                        <FileCode2 className="h-3 w-3 text-slate-400" aria-hidden="true" />
                         {f}
                       </li>
                     ))}
@@ -382,7 +540,11 @@ export function DecisionsView() {
                 </div>
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="py-12 text-center text-xs text-slate-400">
+              Select an ADR or adjust search filters to inspect its rationale and alternatives.
+            </div>
+          )}
         </SurfaceCard>
       </div>
 
@@ -408,101 +570,111 @@ export function DecisionsView() {
             <EvidenceBadge type="inferred" />
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-3">
-            {undocumented.map((item, idx) => {
-              const draftOpen = openDraftId === item.id;
-              const draftMarkdown = draftAdrFromUndocumented(
-                item,
-                decisions.length + idx + 1
-              );
-              return (
-                <div
-                  key={item.id}
-                  className="flex flex-col justify-between rounded-lg border border-indigo-500/25 bg-[#090c13] p-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] uppercase text-indigo-300">
-                        Confidence: {item.confidence}
-                      </span>
-                      <EvidenceBadge type="inferred" compact />
-                    </div>
-                    <h3 className="text-sm font-semibold text-slate-100">
-                      {item.title}
-                    </h3>
-                    <p className="font-mono text-[11px] text-indigo-300/90">
-                      {item.detectedFrom}
-                    </p>
-                    <p className="text-xs leading-relaxed text-slate-300">
-                      {item.observedPattern}
-                    </p>
-                    <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
-                      <strong>Documentation gap:</strong> {item.gapWarning}
-                    </div>
-                  </div>
-
-                  <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {item.affectedModules.slice(0, 3).map((mod) => (
-                          <Link
-                            key={mod}
-                            href={`/architecture?module=${encodeURIComponent(mod)}`}
-                            className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-indigo-400/50"
-                          >
-                            {mod}
-                          </Link>
-                        ))}
+          {undocumented.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              No undocumented convention patterns currently flagged.
+            </p>
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-3">
+              {undocumented.map((item, idx) => {
+                const draftOpen = openDraftId === item.id;
+                const draftNum = maxAdrNumber + idx + 1;
+                const draftMarkdown = draftAdrFromUndocumented(item, draftNum);
+                const draftPanelId = `draft-${item.id}`;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-col justify-between rounded-lg border border-indigo-500/25 bg-[#090c13] p-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] uppercase text-indigo-300">
+                          Confidence: {item.confidence}
+                        </span>
+                        <EvidenceBadge type="inferred" compact />
                       </div>
-                      <button
-                        type="button"
-                        aria-expanded={draftOpen}
-                        onClick={() => setOpenDraftId(draftOpen ? null : item.id)}
-                        className="inline-flex min-h-6 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/20"
-                      >
-                        <FileText className="h-3 w-3" aria-hidden="true" />
-                        {draftOpen ? 'Hide draft' : 'Draft ADR'}
-                      </button>
+                      <h3 className="text-sm font-semibold text-slate-100">
+                        {item.title}
+                      </h3>
+                      <p className="font-mono text-[11px] text-indigo-300/90">
+                        {item.detectedFrom}
+                      </p>
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        {item.observedPattern}
+                      </p>
+                      <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                        <strong>Documentation gap:</strong> {item.gapWarning}
+                      </div>
                     </div>
 
-                    {draftOpen && (
-                      <div className="space-y-2 rounded border border-indigo-500/30 bg-[#0d121d] p-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] uppercase tracking-wider text-indigo-300">
-                            Proposed ADR Markdown
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <CopyButton
-                              value={draftMarkdown}
-                              label="Copy draft"
-                              size="xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerTextDownload(
-                                  `adr-${String(decisions.length + idx + 1).padStart(3, '0')}-draft.md`,
-                                  draftMarkdown,
-                                  'text/markdown;charset=utf-8'
-                                )
-                              }
-                              className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                    <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {item.affectedModules.slice(0, 3).map((mod) => (
+                            <Link
+                              key={mod}
+                              href={`/architecture?module=${encodeURIComponent(mod)}`}
+                              className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-indigo-400/50"
                             >
-                              <Download className="h-3 w-3" aria-hidden="true" />
-                              .md
-                            </button>
-                          </div>
+                              {mod}
+                            </Link>
+                          ))}
                         </div>
-                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-slate-800 bg-[#070a10] p-2 font-mono text-[10px] text-slate-300">
-                          {draftMarkdown}
-                        </pre>
+                        <button
+                          type="button"
+                          aria-expanded={draftOpen}
+                          aria-controls={draftPanelId}
+                          onClick={() => setOpenDraftId(draftOpen ? null : item.id)}
+                          className="inline-flex min-h-6 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/20"
+                        >
+                          <FileText className="h-3 w-3" aria-hidden="true" />
+                          {draftOpen ? 'Hide draft' : 'Draft ADR'}
+                        </button>
                       </div>
-                    )}
+
+                      {draftOpen && (
+                        <div
+                          id={draftPanelId}
+                          className="space-y-2 rounded border border-indigo-500/30 bg-[#0d121d] p-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[10px] uppercase tracking-wider text-indigo-300">
+                              Proposed ADR Markdown
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <CopyButton
+                                key={item.id}
+                                value={draftMarkdown}
+                                label="Copy draft"
+                                size="xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadMarkdown(
+                                    `adr-${String(draftNum).padStart(3, '0')}-draft.md`,
+                                    draftMarkdown,
+                                    `Saved draft ADR-${String(draftNum).padStart(3, '0')}.`
+                                  )
+                                }
+                                className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                              >
+                                <Download className="h-3 w-3" aria-hidden="true" />
+                                .md
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-slate-800 bg-[#070a10] p-2 font-mono text-[10px] text-slate-300">
+                            {draftMarkdown}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
     </div>
