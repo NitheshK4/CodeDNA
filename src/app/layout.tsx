@@ -1,7 +1,12 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { AppProvider } from '@/components/providers/app-context';
 import { AppShell } from '@/components/shell/app-shell';
+
+export const viewport: Viewport = {
+  colorScheme: 'dark',
+  themeColor: '#090c11',
+};
 
 export const metadata: Metadata = {
   title: {
@@ -19,9 +24,6 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <head>
-        <meta name="color-scheme" content="dark" />
-      </head>
       <body className="min-h-full bg-[#090c11] text-slate-100">
         <AppProvider>
           <AppShell>{children}</AppShell>
