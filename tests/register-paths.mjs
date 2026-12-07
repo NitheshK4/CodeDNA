@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const SRC_ROOT = path.resolve(process.cwd(), 'src');
-const CANDIDATE_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs'];
+const SRC_ROOT = fileURLToPath(new URL('../src', import.meta.url));
+const CANDIDATE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs'];
 
 function resolveCandidateFile(basePath) {
   if (fs.existsSync(basePath) && fs.statSync(basePath).isFile()) {
@@ -41,7 +41,7 @@ registerHooks({
       (specifier.startsWith('./') || specifier.startsWith('../')) &&
       context.parentURL?.startsWith('file://')
     ) {
-      const parentDir = path.dirname(new URL(context.parentURL).pathname);
+      const parentDir = path.dirname(fileURLToPath(context.parentURL));
       const target = resolveCandidateFile(path.resolve(parentDir, specifier));
       if (target) {
         return {
