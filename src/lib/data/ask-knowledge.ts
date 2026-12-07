@@ -195,7 +195,7 @@ export const PRESET_ASK_RESPONSES: Record<string, AskResponse> = {
         name: 'apps/api',
         moduleId: 'apps/api',
         role: 'Dropped per-request user_sessions DB query',
-        href: '/timeline?commit=e92b47c',
+        href: '/architecture?module=apps%2Fapi',
       },
     ],
     evidence: [
@@ -272,7 +272,7 @@ export const PRESET_ASK_RESPONSES: Record<string, AskResponse> = {
       'POST /api/v1/checkout enters apps/api, delegates to CheckoutOrchestrator.submit() in modules/checkout, hydrates ephemeral state from Redis (infrastructure/cache), verifies identity via modules/auth, scores fraud risk in Python (modules/fraud), creates a pending order in PostgreSQL (modules/orders → infrastructure/database), and captures funds via Stripe (modules/payments).',
     confidence: 'High',
     confidenceNote:
-      'Derived from statically traced API, call, and database edges across the 7 modules in the checkout path plus ADR-001 and commit f31c88d.',
+      'Derived from statically traced API, call, and database edges across the 9 modules in the checkout path plus ADR-001 and commit f31c88d.',
     assertions: [
       {
         statement:
@@ -318,7 +318,7 @@ export const PRESET_ASK_RESPONSES: Record<string, AskResponse> = {
         name: 'infrastructure/cache/redis-client.ts',
         moduleId: 'infrastructure/cache',
         role: '15m TTL checkout session lock',
-        href: '/decisions?decision=adr-001',
+        href: '/architecture?module=infrastructure%2Fcache',
       },
       {
         name: 'modules/fraud/scorer.py',
@@ -402,7 +402,7 @@ export const PRESET_ASK_RESPONSES: Record<string, AskResponse> = {
     query: 'Which modules changed most in the last six months?',
     createdAt: '2026-12-06T18:43:00Z',
     conclusion:
-      'Over the recent window, modules/auth (51 commits), modules/checkout (47 commits), apps/api (42 commits), modules/orders (38 commits), and modules/payments (34 commits) accounted for the highest churn—driven by rotating refresh tokens (a74c903), Stripe webhook idempotency (91f2e08), and fraud scoring integration (f31c88d).',
+      'Over the recent 90-day/six-month window, modules/auth (51 commits), modules/checkout (47 commits), apps/api (42 commits), modules/orders (38 commits), and modules/payments (34 commits) accounted for the highest churn—driven by rotating refresh tokens (a74c903), Stripe webhook idempotency (91f2e08), and fraud scoring integration (f31c88d).',
     confidence: 'High',
     confidenceNote:
       'Computed deterministically from seeded module commit counts and the June–October 2026 commit log.',

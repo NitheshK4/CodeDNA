@@ -92,7 +92,7 @@ export const SEED_DECISIONS: DecisionRecord[] = [
     date: '2026-06-15',
     owner: 'Elena Vance',
     evidenceQuality: 'High',
-    relatedModules: ['modules/auth', 'infrastructure/cache', 'infrastructure/database', 'scripts/migrations'],
+    relatedModules: ['modules/auth', 'apps/api', 'infrastructure/cache', 'infrastructure/secrets', 'infrastructure/database', 'scripts/migrations'],
     relatedFiles: [
       'modules/auth/refresh-token.ts',
       'modules/auth/jwt-verifier.ts',

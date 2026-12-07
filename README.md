@@ -62,7 +62,7 @@ src/
 
 ## Demo Repository & Implemented Workflows
 
-The seeded dataset models **`acme/commerce-api`** (`184 files`, `31 modules`, `1,842 functions`, `12 APIs`, `28 database tables`; TypeScript 72%, Python 21%, SQL 7%):
+The seeded dataset models **`acme/commerce-api`** (`184 files`, `31 modules`, `1,842 functions`, `12 APIs`, `30 database tables`; TypeScript 72%, Python 21%, SQL 7%):
 
 1. **Overview (`/`)** — Executive health score (`84/100`) with 4 transparent factors, explainable architecture confidence (`89%`), Recharts language distribution, checkout request flow visual, most connected modules, recent commits, and risk Watchlist.
 2. **Architecture Explorer (`/architecture`)** — Interactive React Flow dependency graph with typed edges (`imports`, `calls`, `api`, `database`), layout switching (`Hierarchical` / `Clustered`), depth slider, minimap, Tarjan SCC cycle detection, Martin instability metrics, checkout flow tracer, shortest-path finder, and rich right node inspector.

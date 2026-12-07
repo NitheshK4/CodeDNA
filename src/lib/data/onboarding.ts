@@ -43,11 +43,11 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
       'Confirm which database tables (orders, order_items, payment_ledger) are written.',
     ],
     keyTakeaway:
-      'CheckoutOrchestrator coordinates 6 downstream modules—avoid adding synchronous external calls inside PostgresPool.transaction().',
+      'CheckoutOrchestrator coordinates 7 downstream modules—avoid adding synchronous external calls inside PostgresPool.transaction().',
     artifacts: [
       {
         label: 'Trace Checkout Flow in Graph',
-        detail: 'Highlight the live 7-module checkout path on the Architecture canvas',
+        detail: 'Highlight the live 9-module checkout path on the Architecture canvas',
         href: '/architecture?flow=checkout',
         kind: 'architecture',
       },

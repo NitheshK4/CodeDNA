@@ -10,17 +10,17 @@ export const DEMO_REPOSITORY: RepositoryMeta = {
     {
       id: 'branch-main',
       name: 'main',
-      commitSha: 'a74c903',
+      commitSha: 'f31c88d',
       lastIndexedAt: '2026-12-06T18:42:00Z',
-      summary: 'Production branch with JWT + rotating refresh tokens and Redis checkout caching.',
+      summary: 'Production branch with 15m JWT + rotating refresh tokens, Stripe idempotency, and Python fraud scoring.',
       isDefault: true,
     },
     {
       id: 'branch-release-2-4',
       name: 'release/v2.4',
       commitSha: '91f2e08',
-      lastIndexedAt: '2026-12-05T14:15:00Z',
-      summary: 'Release candidate adding Stripe idempotency hardening and fraud check telemetry.',
+      lastIndexedAt: '2026-08-22T14:15:00Z',
+      summary: 'Release branch with rotating refresh tokens and Stripe webhook idempotency hardening.',
     },
     {
       id: 'branch-v1-6-sessions',
@@ -40,7 +40,7 @@ export const DEMO_REPOSITORY: RepositoryMeta = {
     modules: 31,
     functions: 1842,
     apis: 12,
-    databaseTables: 28,
+    databaseTables: 30,
     commitsAnalyzed: 412,
     healthScore: 84,
     confidenceScore: 89,
@@ -79,7 +79,7 @@ export const DEMO_REPOSITORY: RepositoryMeta = {
       score: 21,
       maxScore: 25,
       status: 'healthy',
-      summary: 'Clean API → domain → infrastructure layering across 29 of 31 modules; checkout has expected fan-out.',
+      summary: 'Clean API → domain → infrastructure layering across core modules; modules/checkout coordinates 7 downstream dependencies.',
       targetHref: '/architecture?module=modules%2Fcheckout',
     },
     {
@@ -88,7 +88,7 @@ export const DEMO_REPOSITORY: RepositoryMeta = {
       score: 18,
       maxScore: 25,
       status: 'attention',
-      summary: '1 bidirectional cycle detected between modules/orders and modules/payments via webhook callbacks.',
+      summary: '2 bidirectional cycles detected (modules/orders ↔ modules/payments and modules/auth ↔ modules/users).',
       targetHref: '/architecture?circular=true',
     },
     {

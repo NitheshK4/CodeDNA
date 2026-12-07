@@ -8,7 +8,7 @@ import type {
 
 /**
  * 31 modules totaling exactly 184 files (132 TypeScript, 39 Python, 13 SQL),
- * 1,842 functions, 12 public APIs, and 28 database tables.
+ * 1,842 functions, 12 REST APIs, and 30 unique database tables.
  */
 export const SEED_MODULES: ModuleRecord[] = [
   {
@@ -53,7 +53,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     commitCount90d: 51,
     health: 'attention',
     riskReason: 'High 90-day churn across JWT & refresh token migration commits; critical security boundary.',
-    publicApis: ['validateUser()', 'verifyAccessToken()', 'rotateRefreshToken()', 'revokeTokenFamily()'],
+    publicApis: ['AuthService', 'validateUser()', 'verifyAccessToken()', 'rotateRefreshToken()', 'revokeTokenFamily()'],
     databaseTables: ['user_credentials', 'refresh_tokens', 'user_sessions'],
     testSuites: ['tests/unit/auth/validation.test.ts', 'tests/integration/auth-refresh.spec.ts'],
     linkedAdrIds: ['adr-002', 'adr-003'],
@@ -91,7 +91,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     functionCount: 124,
     commitCount90d: 47,
     health: 'attention',
-    riskReason: 'High fan-out across 6 downstream modules and elevated commit velocity during checkout v2.',
+    riskReason: 'High fan-out across 7 downstream modules and elevated commit velocity during checkout v2.',
     publicApis: ['CheckoutOrchestrator.submit()', 'hydrateCheckoutSession()', 'convertGuestCheckout()'],
     databaseTables: ['checkout_audits'],
     testSuites: ['tests/integration/checkout-flow.spec.ts', 'tests/integration/checkout-guest-upgrade.spec.ts'],
@@ -115,7 +115,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['OrderService.createOrder()', 'OrderService.markOrderPaid()', 'OrderService.cancelOrder()'],
     databaseTables: ['orders', 'order_items', 'order_events'],
     testSuites: ['tests/unit/orders/state-machine.test.ts', 'tests/integration/order-refund.spec.ts'],
-    linkedAdrIds: ['adr-004'],
+    linkedAdrIds: ['adr-004', 'adr-005'],
     position: { x: 690, y: 250 },
   },
   {
@@ -173,7 +173,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['PostgresPool.transaction()', 'PostgresPool.query()'],
     databaseTables: ['schema_migrations'],
     testSuites: ['tests/integration/db-transactions.spec.ts'],
-    linkedAdrIds: ['adr-001', 'adr-002'],
+    linkedAdrIds: ['adr-001', 'adr-002', 'adr-003', 'adr-005'],
     position: { x: 1000, y: 240 },
   },
   {
@@ -193,7 +193,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['score_checkout_risk()', 'evaluate_velocity_rules()'],
     databaseTables: ['fraud_signals', 'risk_decisions'],
     testSuites: ['tests/unit/fraud/test_scoring.py'],
-    linkedAdrIds: [],
+    linkedAdrIds: ['adr-004'],
     position: { x: 690, y: 580 },
   },
   {
@@ -250,7 +250,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['InventoryService.reserveStock()', 'InventoryService.releaseReservation()'],
     databaseTables: ['inventory_levels', 'stock_reservations'],
     testSuites: ['tests/integration/inventory-locks.spec.ts'],
-    linkedAdrIds: [],
+    linkedAdrIds: ['adr-005'],
     position: { x: 1000, y: 410 },
   },
   {
@@ -288,7 +288,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['001_init_users.sql', '008_refresh_tokens.sql', '012_payment_ledger.sql'],
     databaseTables: ['users', 'orders', 'payment_ledger', 'refresh_tokens'],
     testSuites: ['tests/integration/migrations-smoke.spec.ts'],
-    linkedAdrIds: ['adr-002', 'adr-003'],
+    linkedAdrIds: ['adr-003'],
     position: { x: 1000, y: 560 },
   },
   {
@@ -326,10 +326,10 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['auth-register.spec.ts', 'checkout-flow.spec.ts', 'validation.test.ts'],
     databaseTables: [],
     testSuites: ['tests/unit/auth/validation.test.ts', 'tests/integration/checkout-flow.spec.ts'],
-    linkedAdrIds: ['adr-002', 'adr-003'],
+    linkedAdrIds: [],
     position: { x: 80, y: 60 },
   },
-  // Supporting modules (bringing total modules to 31, files to 184, functions to 1,842, APIs to 12, DB tables to 28)
+  // Supporting modules (bringing total modules to 31, files to 184, functions to 1,842, REST APIs to 12, unique DB tables to 30)
   {
     id: 'apps/worker',
     name: 'apps/worker',
@@ -594,7 +594,7 @@ export const SEED_MODULES: ModuleRecord[] = [
     publicApis: ['checkout_burst.py'],
     databaseTables: [],
     testSuites: [],
-    linkedAdrIds: ['adr-001', 'adr-002'],
+    linkedAdrIds: [],
     position: { x: 80, y: 820 },
   },
   {
@@ -676,6 +676,14 @@ export const SEED_GRAPH_EDGES: GraphEdge[] = [
     type: 'imports',
     label: 'validateUser()',
     description: 'UserService imports validateUser() from modules/auth/validation.ts before creating or updating accounts.',
+  },
+  {
+    id: 'edge-auth-secrets',
+    source: 'modules/auth',
+    target: 'infrastructure/secrets',
+    type: 'calls',
+    label: 'JWKS key rotation',
+    description: 'Loads rotating RS256 public/private signing keys from KMS via SecretProvider.',
   },
   {
     id: 'edge-auth-cache',
@@ -1127,7 +1135,7 @@ export const SEED_WATCHLIST: WatchlistItem[] = [
     severity: 'medium',
     moduleId: 'modules/auth',
     metric: '51 commits / 90d',
-    summary: 'Rapid evolution from server sessions → JWT → refresh tokens touches 12 security-critical files.',
+    summary: 'Rapid evolution from server sessions → JWT → refresh tokens touches 10 security-critical files.',
     evidenceType: 'inferred',
     href: '/timeline?category=auth',
   },
@@ -1148,8 +1156,8 @@ export const SEED_WATCHLIST: WatchlistItem[] = [
     category: 'stale_adr',
     severity: 'medium',
     moduleId: 'packages/shared-errors',
-    metric: '0 ADRs / 14 callers',
-    summary: 'Shared error envelope is used across 14 domain handlers without a formal architecture decision record.',
+    metric: '0 ADRs · shared convention',
+    summary: 'Shared error envelope is adopted across domain handlers and API middleware without a formal architecture decision record.',
     evidenceType: 'inferred',
     href: '/decisions#undocumented',
   },
