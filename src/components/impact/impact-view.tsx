@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -51,29 +51,64 @@ export function ImpactView() {
   const { pushToast } = useApp();
 
   const tParam = searchParams.get('target');
-  const cParam = searchParams.get('change') as ChangeType | null;
+  const cParam = searchParams.get('change');
+  const hasValidTarget = !tParam || IMPACT_TARGETS.some((t) => t.id === tParam);
+  const hasValidChange = !cParam || CHANGE_TYPES.some((ct) => ct.value === cParam);
   const targetId =
     tParam && IMPACT_TARGETS.some((t) => t.id === tParam) ? tParam : 'validateUser';
   const changeType: ChangeType =
-    cParam && CHANGE_TYPES.some((ct) => ct.value === cParam) ? cParam : 'delete';
+    cParam && CHANGE_TYPES.some((ct) => ct.value === cParam)
+      ? (cParam as ChangeType)
+      : 'delete';
 
   const [result, setResult] = useState<ImpactAnalysisResult | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedComponent, setSelectedComponent] = useState<ImpactedComponent | null>(null);
+  const mountedRef = useRef(false);
+  const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isStaleResult =
+    !result || result.target.id !== targetId || result.changeType !== changeType;
 
   const runSimulation = useCallback(
     async (tId: string, cType: ChangeType, notify = false) => {
+      const requestId = ++requestIdRef.current;
       setIsAnalyzing(true);
-      const res = await codeDnaService.runImpactAnalysis(tId, cType);
-      setResult(res);
-      setSelectedComponent(res.prioritizedComponents[0] ?? null);
-      setIsAnalyzing(false);
-      if (notify) {
+      setLoadError(null);
+      try {
+        const res = await codeDnaService.runImpactAnalysis(tId, cType);
+        if (!mountedRef.current || requestId !== requestIdRef.current) return;
+        setResult(res);
+        setSelectedComponent(res.prioritizedComponents[0] ?? null);
+        if (notify) {
+          pushToast({
+            title: `Impact simulated: ${res.target.symbolName} (${cType.replace('_', ' ')})`,
+            description: `Risk score ${res.riskScore}/100 (${res.riskLevel.toUpperCase()}) · ${res.prioritizedComponents.length} impacted artifacts`,
+            variant: 'info',
+          });
+        }
+      } catch (err) {
+        if (!mountedRef.current || requestId !== requestIdRef.current) return;
+        const message =
+          err instanceof Error ? err.message : 'Unable to complete impact traversal.';
+        setLoadError(message);
         pushToast({
-          title: `Impact simulated: ${res.target.symbolName} (${cType.replace('_', ' ')})`,
-          description: `Risk score ${res.riskScore}/100 (${res.riskLevel.toUpperCase()}) · ${res.prioritizedComponents.length} impacted artifacts`,
-          variant: 'info',
+          title: 'Impact analysis failed',
+          description: message,
+          variant: 'warning',
         });
+      } finally {
+        if (mountedRef.current && requestId === requestIdRef.current) {
+          setIsAnalyzing(false);
+        }
       }
     },
     [pushToast]
@@ -81,42 +116,72 @@ export function ImpactView() {
 
   useEffect(() => {
     let active = true;
-    codeDnaService.runImpactAnalysis(targetId, changeType).then((res) => {
-      if (!active) return;
-      setResult(res);
-      setSelectedComponent(res.prioritizedComponents[0] ?? null);
-      setIsAnalyzing(false);
-    });
+    const requestId = ++requestIdRef.current;
+    codeDnaService
+      .runImpactAnalysis(targetId, changeType)
+      .then((res) => {
+        if (!active || !mountedRef.current || requestId !== requestIdRef.current) return;
+        setLoadError(null);
+        setResult(res);
+        setSelectedComponent(res.prioritizedComponents[0] ?? null);
+        setIsAnalyzing(false);
+      })
+      .catch((err) => {
+        if (!active || !mountedRef.current || requestId !== requestIdRef.current) return;
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to complete impact traversal.'
+        );
+        setIsAnalyzing(false);
+      });
     return () => {
       active = false;
     };
   }, [changeType, targetId]);
 
   const handleAnalyzeClick = () => {
+    if (isAnalyzing) return;
     runSimulation(targetId, changeType, true);
   };
 
   const handleTargetChange = (nextTarget: string) => {
+    if (nextTarget === targetId) return;
+    setLoadError(null);
     setIsAnalyzing(true);
-    router.replace(`/impact?target=${nextTarget}&change=${changeType}`, { scroll: false });
+    router.replace(
+      `/impact?target=${encodeURIComponent(nextTarget)}&change=${encodeURIComponent(changeType)}`,
+      { scroll: false }
+    );
   };
 
   const handleChangeTypeSelect = (nextChange: ChangeType) => {
+    if (nextChange === changeType) return;
+    setLoadError(null);
     setIsAnalyzing(true);
-    router.replace(`/impact?target=${targetId}&change=${nextChange}`, { scroll: false });
+    router.replace(
+      `/impact?target=${encodeURIComponent(targetId)}&change=${encodeURIComponent(nextChange)}`,
+      { scroll: false }
+    );
   };
 
   const currentTarget =
     IMPACT_TARGETS.find((t) => t.id === targetId) ?? IMPACT_TARGETS[0];
 
   const handleDownloadJson = () => {
-    if (!result) return;
+    if (!result || isAnalyzing || isStaleResult) return;
     const filename = `impact-${result.target.id}-${result.changeType}.json`;
-    triggerTextDownload(
+    const downloaded = triggerTextDownload(
       filename,
       JSON.stringify(result, null, 2),
       'application/json;charset=utf-8'
     );
+    if (!downloaded) {
+      pushToast({
+        title: 'Download failed',
+        description: 'Could not trigger browser download for the impact report.',
+        variant: 'warning',
+      });
+      return;
+    }
     pushToast({
       title: `Downloaded ${filename}`,
       description: 'Saved structured blast-radius payload.',
@@ -135,9 +200,10 @@ export function ImpactView() {
             Deterministic dependency-graph traversal predicting blast radius, API routes, DB touchpoints, and required tests.
           </p>
         </div>
-        {result && (
+        {!isAnalyzing && !isStaleResult && result && (
           <div className="flex flex-wrap items-center gap-2">
             <CopyButton
+              key={`${result.target.id}-${result.changeType}`}
               value={formatImpactReportMarkdown(result)}
               label="Copy Markdown report"
               size="sm"
@@ -153,6 +219,23 @@ export function ImpactView() {
           </div>
         )}
       </div>
+
+      {(!hasValidTarget || !hasValidChange) && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+        >
+          Unrecognized query parameter (
+          {[
+            !hasValidTarget ? `target="${tParam}"` : null,
+            !hasValidChange ? `change="${cParam}"` : null,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          ) ignored; showing simulation for{' '}
+          <span className="font-mono font-semibold">{targetId}</span> ({changeType.replace('_', ' ')}).
+        </div>
+      )}
 
       {/* Controls */}
       <SurfaceCard className="p-4 space-y-4">
@@ -232,10 +315,24 @@ export function ImpactView() {
         </div>
       </SurfaceCard>
 
-      {isAnalyzing || !result ? (
+      {loadError ? (
+        <SurfaceCard className="p-6 text-center">
+          <div role="alert" className="space-y-3">
+            <p className="text-sm font-medium text-rose-300">Impact analysis failed</p>
+            <p className="text-xs text-slate-400">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => runSimulation(targetId, changeType, false)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+            >
+              Retry simulation
+            </button>
+          </div>
+        </SurfaceCard>
+      ) : isAnalyzing || isStaleResult || !result ? (
         <div className="space-y-4" aria-busy="true" aria-label="Simulating impact traversal">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <SkeletonBlock className="h-24" />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <SkeletonBlock className="h-24 lg:col-span-2" />
             <SkeletonBlock className="h-24" />
             <SkeletonBlock className="h-24" />
             <SkeletonBlock className="h-24" />
@@ -352,7 +449,7 @@ export function ImpactView() {
                       {col.title}
                     </div>
                     {colNodes.length === 0 ? (
-                      <p className="text-[11px] text-slate-500">None in this layer</p>
+                      <p className="text-[11px] text-slate-400">None in this layer</p>
                     ) : (
                       <div className="space-y-2">
                         {colNodes.map((node) => {
@@ -360,13 +457,33 @@ export function ImpactView() {
                             (c) => c.id === node.id
                           );
                           const isSelected = selectedComponent?.id === node.id;
+                          if (!matchingComp) {
+                            return (
+                              <div
+                                key={node.id}
+                                className={cn(
+                                  'w-full rounded-md border p-2.5 text-left',
+                                  col.accent
+                                )}
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="truncate font-mono text-[11px] font-semibold text-slate-100">
+                                    {node.label}
+                                  </span>
+                                  <SeverityBadge severity={node.severity} />
+                                </div>
+                                <div className="mt-1 truncate font-mono text-[10px] text-slate-300">
+                                  {node.sublabel} · origin
+                                </div>
+                              </div>
+                            );
+                          }
                           return (
                             <button
                               key={node.id}
                               type="button"
-                              onClick={() => {
-                                if (matchingComp) setSelectedComponent(matchingComp);
-                              }}
+                              aria-pressed={isSelected}
+                              onClick={() => setSelectedComponent(matchingComp)}
                               className={cn(
                                 'w-full rounded-md border p-2.5 text-left transition-colors',
                                 col.accent,
@@ -406,57 +523,64 @@ export function ImpactView() {
                 </span>
               </div>
 
-              <ul className="space-y-2.5">
-                {result.prioritizedComponents.map((comp) => {
-                  const selected = selectedComponent?.id === comp.id;
-                  const CatIcon =
-                    comp.category === 'api'
-                      ? Server
-                      : comp.category === 'database'
-                        ? Database
-                        : comp.category === 'test'
-                          ? TestTube2
-                          : FileCode2;
+              {result.prioritizedComponents.length === 0 ? (
+                <p className="rounded-md border border-slate-800 bg-[#0b0f16] p-4 text-xs text-slate-400">
+                  No downstream impacted artifacts detected for this change configuration.
+                </p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {result.prioritizedComponents.map((comp) => {
+                    const selected = selectedComponent?.id === comp.id;
+                    const CatIcon =
+                      comp.category === 'api'
+                        ? Server
+                        : comp.category === 'database'
+                          ? Database
+                          : comp.category === 'test'
+                            ? TestTube2
+                            : FileCode2;
 
-                  return (
-                    <li key={comp.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedComponent(comp)}
-                        className={cn(
-                          'w-full rounded-lg border p-3 text-left transition-colors',
-                          selected
-                            ? 'border-cyan-400 bg-cyan-500/10'
-                            : 'border-slate-800 bg-[#0b0f16] hover:border-slate-700'
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-slate-100">
-                            <CatIcon className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                            {comp.name}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <EvidenceBadge type={comp.evidenceType} compact />
-                            <SeverityBadge severity={comp.severity} />
+                    return (
+                      <li key={comp.id}>
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSelectedComponent(comp)}
+                          className={cn(
+                            'w-full rounded-lg border p-3 text-left transition-colors',
+                            selected
+                              ? 'border-cyan-400 bg-cyan-500/10'
+                              : 'border-slate-800 bg-[#0b0f16] hover:border-slate-700'
+                          )}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-slate-100">
+                              <CatIcon className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                              {comp.name}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <EvidenceBadge type={comp.evidenceType} compact />
+                              <SeverityBadge severity={comp.severity} />
+                            </div>
                           </div>
-                        </div>
-                        <p className="mt-1.5 text-xs text-slate-300">
-                          {comp.whyAffected}
-                        </p>
-                        <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-slate-400">
-                          <span>
-                            {comp.filePath}
-                            {comp.lineRange ? `:${comp.lineRange}` : ''}
-                          </span>
-                          <span className="text-cyan-300">
-                            Hop {comp.hopDistance} · Click to inspect trace
-                          </span>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <p className="mt-1.5 text-xs text-slate-300">
+                            {comp.whyAffected}
+                          </p>
+                          <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[10px] text-slate-400">
+                            <span className="[overflow-wrap:anywhere]">
+                              {comp.filePath}
+                              {comp.lineRange ? `:${comp.lineRange}` : ''}
+                            </span>
+                            <span className="shrink-0 text-cyan-300">
+                              Hop {comp.hopDistance} · Click to inspect trace
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </SurfaceCard>
 
             {/* Right Pane: Trace Inspector + Recommendations */}
@@ -490,7 +614,7 @@ export function ImpactView() {
                           <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-cyan-500/20 text-[10px] text-cyan-300">
                             {idx + 1}
                           </span>
-                          <span className="break-all">{step}</span>
+                          <span className="[overflow-wrap:anywhere]">{step}</span>
                         </li>
                       ))}
                     </ol>
@@ -518,33 +642,39 @@ export function ImpactView() {
                   </h2>
                 </div>
 
-                <ul className="mt-3 space-y-2.5">
-                  {result.recommendations.map((rec, idx) => (
-                    <li
-                      key={idx}
-                      className="rounded-md border border-slate-800 bg-[#0b0f16] p-3"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                            rec.priority === 'P0'
-                              ? 'bg-rose-500/15 text-rose-300'
-                              : 'bg-amber-500/15 text-amber-300'
-                          )}
-                        >
-                          {rec.priority}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-100">
-                          {rec.title}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                        {rec.detail}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
+                {result.recommendations.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-400">
+                    No additional migration actions required for this change configuration.
+                  </p>
+                ) : (
+                  <ul className="mt-3 space-y-2.5">
+                    {result.recommendations.map((rec) => (
+                      <li
+                        key={`${rec.priority}-${rec.title}`}
+                        className="rounded-md border border-slate-800 bg-[#0b0f16] p-3"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                              rec.priority === 'P0'
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : 'bg-amber-500/15 text-amber-300'
+                            )}
+                          >
+                            {rec.priority}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-100">
+                            {rec.title}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                          {rec.detail}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 <div className="mt-3 flex items-center gap-1.5 text-[11px] text-slate-400">
                   <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
