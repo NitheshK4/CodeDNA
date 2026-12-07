@@ -11,10 +11,14 @@ export async function POST(request: Request) {
     );
   }
 
-  const query =
-    typeof body === 'object' && body !== null && 'query' in body
-      ? (body as { query: unknown }).query
-      : undefined;
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return Response.json(
+      { error: 'Request body must be a JSON object.' },
+      { status: 400 }
+    );
+  }
+
+  const query = 'query' in body ? (body as { query: unknown }).query : undefined;
 
   if (typeof query !== 'string' || query.trim().length === 0) {
     return Response.json(
@@ -23,13 +27,15 @@ export async function POST(request: Request) {
     );
   }
 
-  if (query.trim().length > 500) {
+  if (query.length > 2000 || query.trim().length > 500) {
     return Response.json(
       { error: 'Field "query" must be 500 characters or fewer.' },
       { status: 400 }
     );
   }
 
-  const result = await codeDnaService.askCodebase(query.trim());
+  const result = await codeDnaService.askCodebase(query.trim(), {
+    simulateDelay: false,
+  });
   return Response.json(result);
 }

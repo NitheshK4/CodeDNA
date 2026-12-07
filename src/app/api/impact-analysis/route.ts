@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (typeof body !== 'object' || body === null) {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return Response.json(
       { error: 'Request body must be a JSON object.' },
       { status: 400 }

@@ -27,9 +27,23 @@ test('GET /api/graph filters by circular, language, and validates language input
   };
   assert.deepEqual(
     cycleJson.modules.map((m) => m.id).sort(),
-    ['modules/orders', 'modules/payments']
+    ['modules/auth', 'modules/orders', 'modules/payments', 'modules/users']
   );
   assert.ok(cycleJson.edges.every((e) => e.isCircular));
+
+  const ordersCycleRes = await graphGet(
+    new Request('http://localhost/api/graph?circular=true&module=orders')
+  );
+  assert.equal(ordersCycleRes.status, 200);
+  const ordersCycleJson = (await ordersCycleRes.json()) as {
+    modules: { id: string }[];
+    edges: { id: string }[];
+  };
+  assert.deepEqual(
+    ordersCycleJson.modules.map((m) => m.id).sort(),
+    ['modules/orders', 'modules/payments']
+  );
+  assert.equal(ordersCycleJson.edges.length, 2);
 
   const badLangRes = await graphGet(new Request('http://localhost/api/graph?language=Rust'));
   assert.equal(badLangRes.status, 400);
