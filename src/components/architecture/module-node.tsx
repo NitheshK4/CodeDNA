@@ -49,26 +49,30 @@ function ModuleNodeComponent({ data }: NodeProps<ModuleFlowNode>) {
   return (
     <div
       className={cn(
-        'min-w-[205px] max-w-[225px] rounded-lg border bg-[#11161f] px-3 py-2.5 shadow-lg transition-all',
+        'min-w-[205px] max-w-[225px] rounded-lg border bg-[#11161f] px-3 py-2.5 shadow-lg transition-all motion-reduce:transition-none',
         dimmed && 'opacity-30',
-        selected
-          ? 'border-cyan-400 ring-2 ring-cyan-400/35'
-          : inCycle
-            ? 'border-rose-500/75 ring-1 ring-rose-500/30'
-            : inFlow || highlighted
-              ? 'border-cyan-500/65 ring-1 ring-cyan-500/25'
-              : 'border-slate-700/80 hover:border-slate-500'
+        selected && inCycle
+          ? 'border-rose-400 ring-2 ring-cyan-400/50'
+          : selected
+            ? 'border-cyan-400 ring-2 ring-cyan-400/35'
+            : inCycle
+              ? 'border-rose-500/75 ring-1 ring-rose-500/30'
+              : inFlow || highlighted
+                ? 'border-cyan-500/65 ring-1 ring-cyan-500/25'
+                : 'border-slate-700/80 hover:border-slate-500'
       )}
       title={`${module.name} — ${module.description}`}
     >
       <Handle
         type="target"
         position={Position.Left}
+        isConnectable={false}
         className="!h-2 !w-2 !border-slate-900 !bg-cyan-400"
       />
       <Handle
         type="source"
         position={Position.Right}
+        isConnectable={false}
         className="!h-2 !w-2 !border-slate-900 !bg-indigo-400"
       />
 
@@ -85,11 +89,13 @@ function ModuleNodeComponent({ data }: NodeProps<ModuleFlowNode>) {
         {module.health === 'at_risk' ? (
           <ShieldAlert
             className="h-3.5 w-3.5 shrink-0 text-rose-400"
+            role="img"
             aria-label="At risk module"
           />
         ) : module.health === 'attention' ? (
           <AlertTriangle
             className="h-3.5 w-3.5 shrink-0 text-amber-400"
+            role="img"
             aria-label="Module needs attention"
           />
         ) : null}

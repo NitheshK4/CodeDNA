@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -9,6 +9,7 @@ import {
   Edge,
   MarkerType,
   MiniMap,
+  OnNodesChange,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -32,6 +33,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { IMPACT_TARGETS } from '@/lib/data/impact-graph';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import {
   computeGraphMetrics,
@@ -88,7 +90,10 @@ const CORE_MODULE_IDS = new Set([
   'tests',
 ]);
 
-// Deterministic alternative "Force-clustered" positions
+const FIT_VIEW_OPTIONS = { padding: 0.16 };
+const PRO_OPTIONS = { hideAttribution: true };
+
+// Deterministic alternative "Force-clustered" positions covering core & supporting modules
 const FORCE_POSITIONS: Record<string, { x: number; y: number }> = {
   'apps/api': { x: 140, y: 260 },
   'modules/auth': { x: 430, y: 70 },
@@ -102,7 +107,9 @@ const FORCE_POSITIONS: Record<string, { x: number; y: number }> = {
   'modules/inventory': { x: 1030, y: 370 },
   'infrastructure/cache': { x: 750, y: 70 },
   'infrastructure/database': { x: 1050, y: 230 },
+  'infrastructure/secrets': { x: 430, y: -60 },
   'packages/shared-errors': { x: 140, y: 90 },
+  'scripts/migrations': { x: 1050, y: 650 },
   'analytics/reconciliation': { x: 1040, y: 530 },
   tests: { x: 140, y: 560 },
 };
@@ -120,6 +127,7 @@ function ArchitectureExplorerInner() {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
 
   const [data, setData] = useState<ExplorerPayload | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [riskFilter, setRiskFilter] = useState<'All' | HealthStatus>('All');
   const [visibleEdgeTypes, setVisibleEdgeTypes] = useState<Record<EdgeType, boolean>>({
@@ -129,12 +137,14 @@ function ArchitectureExplorerInner() {
     database: true,
   });
   const [layoutMode, setLayoutMode] = useState<'hierarchical' | 'force'>('hierarchical');
+  const [dragOverrides, setDragOverrides] = useState<Record<string, { x: number; y: number }>>({});
   const [depthLimit, setDepthLimit] = useState<number>(3); // 1, 2, or 3 (All)
   const [showMinimap, setShowMinimap] = useState(true);
   const [pathFrom, setPathFrom] = useState<string>('apps/api');
   const [pathTo, setPathTo] = useState<string>('modules/payments');
   const [pathTracingEnabled, setPathTracingEnabled] = useState<boolean>(false);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
+  const pendingFitRef = useRef<boolean>(false);
 
   const circularOnly = searchParams.get('circular') === 'true';
   const checkoutFlowActive = !circularOnly && searchParams.get('flow') === 'checkout';
@@ -149,9 +159,19 @@ function ArchitectureExplorerInner() {
 
   useEffect(() => {
     let active = true;
-    codeDnaService.getArchitectureGraph().then((res) => {
-      if (active) setData(res);
-    });
+    codeDnaService
+      .getArchitectureGraph()
+      .then((res) => {
+        if (active) {
+          setLoadError(null);
+          setData(res);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoadError('Failed to load architecture dependency graph.');
+        }
+      });
     return () => {
       active = false;
     };
@@ -170,12 +190,21 @@ function ArchitectureExplorerInner() {
     [router, searchParams]
   );
 
-  // Core graph modules (15 connected architectural modules + any searched/selected module)
+  // Core graph modules by default; expand to all 31 repository modules when searching or filtering
   const visibleModules = useMemo(() => {
     if (!data) return [];
-    const base = data.modules.filter(
-      (m) => CORE_MODULE_IDS.has(m.id) || m.id === selectedModuleId
-    );
+    const hasExplicitScope =
+      Boolean(searchTerm.trim()) ||
+      languageFilter !== 'All' ||
+      riskFilter !== 'All';
+    const base = hasExplicitScope
+      ? data.modules
+      : data.modules.filter(
+          (m) =>
+            CORE_MODULE_IDS.has(m.id) ||
+            m.id === selectedModuleId ||
+            m.id === 'infrastructure/secrets'
+        );
     return base.filter((m) => {
       if (
         searchTerm.trim() &&
@@ -235,21 +264,27 @@ function ArchitectureExplorerInner() {
       api: true,
       database: true,
     });
+    setLayoutMode('hierarchical');
+    setDragOverrides({});
     setDepthLimit(3);
+    setPathFrom('apps/api');
+    setPathTo('modules/payments');
     setPathTracingEnabled(false);
+    pendingFitRef.current = true;
     updateUrlParam({
       circular: null,
       flow: null,
       language: null,
       module: 'modules/checkout',
     });
-    fitView({ padding: 0.16, duration: 250 });
-  }, [fitView, updateUrlParam]);
+  }, [updateUrlParam]);
 
   const hasCustomGraphState =
     Boolean(searchTerm.trim()) ||
     riskFilter !== 'All' ||
     languageFilter !== 'All' ||
+    layoutMode !== 'hierarchical' ||
+    Object.keys(dragOverrides).length > 0 ||
     circularOnly ||
     checkoutFlowActive ||
     depthLimit < 3 ||
@@ -258,11 +293,18 @@ function ArchitectureExplorerInner() {
 
   // Depth-from-selected-node BFS set
   const withinDepthSet = useMemo(() => {
-    if (depthLimit >= 3 || !selectedModuleId || !visibleModuleSet.has(selectedModuleId)) {
+    if (depthLimit >= 3) {
       return null; // All visible
     }
-    const visited = new Set<string>([selectedModuleId]);
-    let frontier = [selectedModuleId];
+    const anchorId =
+      selectedModuleId && visibleModuleSet.has(selectedModuleId)
+        ? selectedModuleId
+        : visibleModules[0]?.id;
+    if (!anchorId) {
+      return new Set<string>();
+    }
+    const visited = new Set<string>([anchorId]);
+    let frontier = [anchorId];
     for (let step = 0; step < depthLimit; step += 1) {
       const nextFrontier: string[] = [];
       for (const node of frontier) {
@@ -280,12 +322,26 @@ function ArchitectureExplorerInner() {
       frontier = nextFrontier;
     }
     return visited;
-  }, [activeEdges, depthLimit, selectedModuleId, visibleModuleSet]);
+  }, [activeEdges, depthLimit, selectedModuleId, visibleModuleSet, visibleModules]);
+
+  const effectivePathFrom = visibleModuleSet.has(pathFrom)
+    ? pathFrom
+    : visibleModules[0]?.id ?? '';
+  const effectivePathTo = visibleModuleSet.has(pathTo)
+    ? pathTo
+    : visibleModules[visibleModules.length > 1 ? 1 : 0]?.id ?? '';
 
   const pathResult = useMemo(() => {
-    if (!pathTracingEnabled || !data) return null;
-    return findDependencyPath(pathFrom, pathTo, data.modules, activeEdges);
-  }, [activeEdges, data, pathFrom, pathTo, pathTracingEnabled]);
+    if (!pathTracingEnabled || !data || !effectivePathFrom || !effectivePathTo) {
+      return null;
+    }
+    return findDependencyPath(
+      effectivePathFrom,
+      effectivePathTo,
+      visibleModules,
+      activeEdges
+    );
+  }, [activeEdges, data, effectivePathFrom, effectivePathTo, pathTracingEnabled, visibleModules]);
 
   const pathNodeSet = useMemo(
     () => new Set(pathResult?.nodeIds ?? []),
@@ -303,10 +359,11 @@ function ArchitectureExplorerInner() {
 
   const flowNodes: ModuleFlowNode[] = useMemo(() => {
     return visibleModules.map((m) => {
-      const pos =
+      const basePos =
         layoutMode === 'force'
           ? FORCE_POSITIONS[m.id] ?? m.position
           : m.position;
+      const pos = dragOverrides[m.id] ?? basePos;
       const inCycle = cycleAnalysis.cycleModuleIds.has(m.id);
       const inFlow = activeEdges.some(
         (e) => e.inCheckoutFlow && (e.source === m.id || e.target === m.id)
@@ -323,6 +380,7 @@ function ArchitectureExplorerInner() {
         id: m.id,
         type: 'moduleNode',
         position: pos,
+        selected: m.id === selectedModuleId,
         data: {
           module: m,
           selected: m.id === selectedModuleId,
@@ -338,6 +396,7 @@ function ArchitectureExplorerInner() {
     checkoutFlowActive,
     circularOnly,
     cycleAnalysis.cycleModuleIds,
+    dragOverrides,
     layoutMode,
     pathNodeSet,
     pathResult?.found,
@@ -346,6 +405,38 @@ function ArchitectureExplorerInner() {
     visibleModules,
     withinDepthSet,
   ]);
+
+  useEffect(() => {
+    if (!pendingFitRef.current) return;
+    pendingFitRef.current = false;
+    const raf = window.requestAnimationFrame(() => {
+      fitView({ padding: 0.16, duration: 250 });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [fitView, flowNodes, layoutMode]);
+
+  const handleNodesChange: OnNodesChange<ModuleFlowNode> = useCallback(
+    (changes) => {
+      const positionChanges = changes.getByType('position');
+      if (positionChanges.length > 0) {
+        setDragOverrides((prev) => {
+          const next = { ...prev };
+          for (const change of positionChanges) {
+            if (change.position) {
+              next[change.id] = change.position;
+            }
+          }
+          return next;
+        });
+      }
+      for (const change of changes.getByType('select')) {
+        if (change.selected && change.id !== selectedModuleId) {
+          updateUrlParam({ module: change.id });
+        }
+      }
+    },
+    [selectedModuleId, updateUrlParam]
+  );
 
   const flowEdges: Edge[] = useMemo(() => {
     return activeEdges.map((e) => {
@@ -365,10 +456,11 @@ function ArchitectureExplorerInner() {
         (withinDepthSet.has(e.source) && withinDepthSet.has(e.target));
 
       const emphasized =
-        isHighlightedCycle ||
-        isHighlightedFlow ||
-        isHighlightedPath ||
-        (!circularOnly && !checkoutFlowActive && !pathTracingEnabled && matchesDepth);
+        matchesDepth &&
+        (isHighlightedCycle ||
+          isHighlightedFlow ||
+          isHighlightedPath ||
+          (!circularOnly && !checkoutFlowActive && !pathTracingEnabled));
 
       const strokeColor = isHighlightedCycle
         ? '#fb7185'
@@ -381,7 +473,7 @@ function ArchitectureExplorerInner() {
         source: e.source,
         target: e.target,
         label: emphasized ? e.label : undefined,
-        animated: isHighlightedCycle || isHighlightedFlow || isHighlightedPath,
+        animated: matchesDepth && (isHighlightedCycle || isHighlightedFlow || isHighlightedPath),
         markerEnd: {
           type: MarkerType.ArrowClosed,
           color: strokeColor,
@@ -438,6 +530,19 @@ function ArchitectureExplorerInner() {
     if (!data || !selectedModule) return [];
     return data.decisions.filter((d) => d.relatedModules.includes(selectedModule.id));
   }, [data, selectedModule]);
+
+  const matchingImpactTarget = useMemo(() => {
+    if (!selectedModule) return null;
+    return IMPACT_TARGETS.find((t) => t.moduleId === selectedModule.id) ?? null;
+  }, [selectedModule]);
+
+  if (loadError && !data) {
+    return (
+      <SurfaceCard className="p-6 text-center text-sm text-rose-300">
+        {loadError}
+      </SurfaceCard>
+    );
+  }
 
   if (!data) {
     return (
@@ -545,12 +650,13 @@ function ArchitectureExplorerInner() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.key === 'Process') return;
                 if (e.key === 'Enter' && visibleModules.length > 0) {
                   updateUrlParam({ module: visibleModules[0].id });
                 }
               }}
               placeholder="e.g. auth, checkout, redis..."
-              className="mt-1.5 w-full rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+              className="mt-1.5 w-full rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-400"
             />
           </div>
 
@@ -685,9 +791,10 @@ function ArchitectureExplorerInner() {
                 </label>
                 <select
                   id="path-from"
-                  value={pathFrom}
+                  value={effectivePathFrom}
                   onChange={(e) => setPathFrom(e.target.value)}
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200"
+                  disabled={visibleModules.length === 0}
+                  className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200 disabled:opacity-50"
                 >
                   {visibleModules.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -702,9 +809,10 @@ function ArchitectureExplorerInner() {
                 </label>
                 <select
                   id="path-to"
-                  value={pathTo}
+                  value={effectivePathTo}
                   onChange={(e) => setPathTo(e.target.value)}
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200"
+                  disabled={visibleModules.length === 0}
+                  className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200 disabled:opacity-50"
                 >
                   {visibleModules.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -715,11 +823,14 @@ function ArchitectureExplorerInner() {
               </div>
               <button
                 type="button"
+                disabled={visibleModules.length === 0}
                 onClick={() => {
+                  setPathFrom(effectivePathFrom);
+                  setPathTo(effectivePathTo);
                   updateUrlParam({ circular: null, flow: null });
                   setPathTracingEnabled(true);
                 }}
-                className="w-full rounded border border-indigo-500/40 bg-indigo-500/15 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+                className="w-full rounded border border-indigo-500/40 bg-indigo-500/15 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
               >
                 Highlight dependency chain
               </button>
@@ -784,7 +895,11 @@ function ArchitectureExplorerInner() {
               >
                 <button
                   type="button"
-                  onClick={() => setLayoutMode('hierarchical')}
+                  onClick={() => {
+                    setLayoutMode('hierarchical');
+                    setDragOverrides({});
+                    pendingFitRef.current = true;
+                  }}
                   className={cn(
                     'rounded px-2 py-1 text-[11px] font-medium',
                     layoutMode === 'hierarchical'
@@ -796,7 +911,11 @@ function ArchitectureExplorerInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLayoutMode('force')}
+                  onClick={() => {
+                    setLayoutMode('force');
+                    setDragOverrides({});
+                    pendingFitRef.current = true;
+                  }}
                   className={cn(
                     'rounded px-2 py-1 text-[11px] font-medium',
                     layoutMode === 'force'
@@ -832,14 +951,16 @@ function ArchitectureExplorerInner() {
               nodes={flowNodes}
               edges={flowEdges}
               nodeTypes={nodeTypes}
+              nodesConnectable={false}
+              onNodesChange={handleNodesChange}
               onNodeClick={(_event, node) => {
                 updateUrlParam({ module: node.id });
               }}
               fitView
-              fitViewOptions={{ padding: 0.16 }}
+              fitViewOptions={FIT_VIEW_OPTIONS}
               minZoom={0.35}
               maxZoom={1.7}
-              proOptions={{ hideAttribution: true }}
+              proOptions={PRO_OPTIONS}
             >
               <Background
                 variant={BackgroundVariant.Dots}
@@ -895,6 +1016,7 @@ function ArchitectureExplorerInner() {
                         {selectedModule.name}
                       </h2>
                       <CopyButton
+                        key={selectedModule.id}
                         value={selectedModule.path}
                         ariaLabel={`Copy path ${selectedModule.path}`}
                       />
@@ -958,7 +1080,7 @@ function ArchitectureExplorerInner() {
                     Outgoing Dependencies ({selectedRelations.outgoing.length})
                   </h3>
                   {selectedRelations.outgoing.length === 0 ? (
-                    <p className="mt-1 text-[11px] text-slate-500">Leaf node — no outgoing edges.</p>
+                    <p className="mt-1 text-[11px] text-slate-400">Leaf node — no outgoing edges.</p>
                   ) : (
                     <ul className="mt-1.5 space-y-1">
                       {selectedRelations.outgoing.map((edge) => (
@@ -988,7 +1110,7 @@ function ArchitectureExplorerInner() {
                     Incoming Dependents ({selectedRelations.incoming.length})
                   </h3>
                   {selectedRelations.incoming.length === 0 ? (
-                    <p className="mt-1 text-[11px] text-slate-500">Top-level entrypoint — no incoming callers.</p>
+                    <p className="mt-1 text-[11px] text-slate-400">Top-level entrypoint — no incoming callers.</p>
                   ) : (
                     <ul className="mt-1.5 space-y-1">
                       {selectedRelations.incoming.map((edge) => (
@@ -1125,7 +1247,11 @@ function ArchitectureExplorerInner() {
               {/* Actions */}
               <div className="border-t border-slate-800 pt-3 flex flex-wrap gap-2">
                 <Link
-                  href="/impact"
+                  href={
+                    matchingImpactTarget
+                      ? `/impact?target=${encodeURIComponent(matchingImpactTarget.id)}`
+                      : '/impact'
+                  }
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 ring-1 ring-cyan-500/35 hover:bg-cyan-500/25"
                 >
                   <Activity className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1134,6 +1260,7 @@ function ArchitectureExplorerInner() {
                 <button
                   type="button"
                   onClick={() => {
+                    updateUrlParam({ circular: null, flow: null });
                     setPathFrom(selectedModule.id);
                     setPathTracingEnabled(true);
                   }}
@@ -1162,7 +1289,23 @@ function ArchitectureExplorerInner() {
                 <RefreshCw className="h-4 w-4 text-rose-400" aria-hidden="true" />
                 <span>
                   <strong className="text-rose-300">Circular dependency mode:</strong>{' '}
-                  Highlighting bidirectional cycle between <code className="font-mono text-rose-200">modules/orders</code> and <code className="font-mono text-rose-200">modules/payments</code>.
+                  {cycleAnalysis.cycles.length === 0 ? (
+                    'No strongly connected dependency cycles match the active graph filters.'
+                  ) : (
+                    <>
+                      Highlighting {cycleAnalysis.cycles.length} detected cycle
+                      {cycleAnalysis.cycles.length === 1 ? '' : 's'}:{' '}
+                      {cycleAnalysis.cycles.map((scc, idx) => (
+                        <React.Fragment key={scc.join('->')}>
+                          {idx > 0 ? '; ' : ''}
+                          <code className="font-mono text-rose-200">
+                            {scc.join(' ↔ ')}
+                          </code>
+                        </React.Fragment>
+                      ))}
+                      .
+                    </>
+                  )}
                 </span>
               </>
             ) : (
