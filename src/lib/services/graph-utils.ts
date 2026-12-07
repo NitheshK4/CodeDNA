@@ -20,6 +20,18 @@ export function findDependencyPath(
   if (!fromId || !toId) {
     return { found: false, nodeIds: [], edgeIds: [], explanation: 'Select two modules to trace a dependency path.' };
   }
+
+  const moduleIds = new Set(modules.map((m) => m.id));
+  if (!moduleIds.has(fromId) || !moduleIds.has(toId)) {
+    const missingId = !moduleIds.has(fromId) ? fromId : toId;
+    return {
+      found: false,
+      nodeIds: [],
+      edgeIds: [],
+      explanation: `Module ${missingId} is not present in the active graph view.`,
+    };
+  }
+
   if (fromId === toId) {
     return {
       found: true,
@@ -29,6 +41,10 @@ export function findDependencyPath(
     };
   }
 
+  const activeEdges = edges.filter(
+    (e) => moduleIds.has(e.source) && moduleIds.has(e.target)
+  );
+
   const runBfs = (directed: boolean): { nodeIds: string[]; edgeIds: string[] } | null => {
     const queue: { node: string; path: string[]; edgePath: string[] }[] = [
       { node: fromId, path: [fromId], edgePath: [] },
@@ -37,7 +53,7 @@ export function findDependencyPath(
 
     while (queue.length > 0) {
       const current = queue.shift()!;
-      const neighbors = edges.filter((e) =>
+      const neighbors = activeEdges.filter((e) =>
         directed ? e.source === current.node : e.source === current.node || e.target === current.node
       );
 
@@ -140,13 +156,15 @@ export function detectCircularDependencies(
 ): CycleDetectionResult {
   const adjacency = new Map<string, string[]>();
   const selfLoops = new Set<string>();
+  const moduleIds = new Set(modules.map((m) => m.id));
 
   for (const mod of modules) {
     adjacency.set(mod.id, []);
   }
-  for (const edge of edges) {
-    if (!adjacency.has(edge.source)) adjacency.set(edge.source, []);
-    if (!adjacency.has(edge.target)) adjacency.set(edge.target, []);
+  const activeEdges = edges.filter(
+    (edge) => moduleIds.has(edge.source) && moduleIds.has(edge.target)
+  );
+  for (const edge of activeEdges) {
     adjacency.get(edge.source)!.push(edge.target);
     if (edge.source === edge.target) {
       selfLoops.add(edge.source);
@@ -202,7 +220,7 @@ export function detectCircularDependencies(
 
   for (const scc of cycles) {
     const sccSet = new Set(scc);
-    for (const edge of edges) {
+    for (const edge of activeEdges) {
       if (sccSet.has(edge.source) && sccSet.has(edge.target)) {
         cycleEdgeIds.add(edge.id);
       }
@@ -219,7 +237,7 @@ export function computeGraphMetrics(
   modules: ModuleRecord[],
   edges: GraphEdge[]
 ): Record<string, ModuleCouplingMetrics> {
-  const metrics: Record<string, ModuleCouplingMetrics> = {};
+  const metrics = Object.create(null) as Record<string, ModuleCouplingMetrics>;
   for (const mod of modules) {
     const { incoming, outgoing, total } = getModuleConnectionCount(mod.id, edges);
     const instability = total === 0 ? 0 : Number((outgoing / total).toFixed(2));
