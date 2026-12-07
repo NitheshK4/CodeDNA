@@ -39,8 +39,18 @@ export function CommandPalette() {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<(HTMLLIElement | null)[]>([]);
+  const [wasOpen, setWasOpen] = useState(commandPaletteOpen);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+
+  if (wasOpen !== commandPaletteOpen) {
+    setWasOpen(commandPaletteOpen);
+    if (commandPaletteOpen) {
+      setQuery('');
+      setSelectedIndex(0);
+    }
+  }
 
   const index = useMemo(() => codeDnaService.getGlobalSearchIndex(), []);
 
@@ -60,6 +70,9 @@ export function CommandPalette() {
       .slice(0, 14);
   }, [index, query]);
 
+  const activeIndex =
+    results.length === 0 ? -1 : Math.min(selectedIndex, results.length - 1);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -69,8 +82,6 @@ export function CommandPalette() {
         dialog.showModal();
       }
       const raf = window.requestAnimationFrame(() => {
-        setQuery('');
-        setSelectedIndex(0);
         inputRef.current?.focus();
       });
       return () => window.cancelAnimationFrame(raf);
@@ -78,6 +89,11 @@ export function CommandPalette() {
       dialog.close();
     }
   }, [commandPaletteOpen]);
+
+  useEffect(() => {
+    if (!commandPaletteOpen || activeIndex < 0) return;
+    optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, commandPaletteOpen]);
 
   // Fallback light-dismiss for browsers without <dialog closedby="any">
   useEffect(() => {
@@ -96,12 +112,13 @@ export function CommandPalette() {
     };
 
     const onDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
+      pressedOutside = e.button === 0 && isOutside(e);
     };
     const onUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) {
+      if (e.button === 0 && pressedOutside && isOutside(e)) {
         setCommandPaletteOpen(false);
       }
+      pressedOutside = false;
     };
     const onClose = () => {
       setCommandPaletteOpen(false);
@@ -123,6 +140,9 @@ export function CommandPalette() {
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.key === 'Process') {
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setSelectedIndex((prev) =>
@@ -139,10 +159,7 @@ export function CommandPalette() {
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (event.nativeEvent.isComposing || event.keyCode === 229) {
-        return;
-      }
-      const chosen = results[selectedIndex];
+      const chosen = activeIndex >= 0 ? results[activeIndex] : undefined;
       if (chosen) {
         navigateToHit(chosen);
       }
@@ -154,21 +171,28 @@ export function CommandPalette() {
       ref={dialogRef}
       aria-labelledby="command-palette-title"
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="m-auto mt-16 w-[min(660px,calc(100vw-2rem))] rounded-xl border border-slate-700/80 bg-[#0e131b] p-0 text-slate-100 shadow-2xl"
+      className="m-auto mt-8 max-h-[calc(100dvh-4rem)] w-[min(660px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-700/80 bg-[#0e131b] p-0 text-slate-100 shadow-2xl sm:mt-16"
     >
-      <div className="flex flex-col">
-        <div className="flex items-center gap-3 border-b border-slate-800 px-4 py-3">
+      <div className="flex max-h-[calc(100dvh-4rem)] flex-col">
+        <div className="flex items-center gap-3 border-b border-slate-800 px-4 py-3 focus-within:border-cyan-500/60">
           <Search className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
-          <h1 id="command-palette-title" className="visually-hidden">
+          <h2 id="command-palette-title" className="visually-hidden">
             Command palette search
-          </h1>
+          </h2>
           <label htmlFor="command-palette-input" className="visually-hidden">
             Search pages, modules, files, symbols, ADRs, or commits
           </label>
           <input
             ref={inputRef}
             id="command-palette-input"
-            type="search"
+            type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={commandPaletteOpen}
+            aria-controls="command-palette-results"
+            aria-activedescendant={
+              activeIndex >= 0 ? `palette-opt-${results[activeIndex].id}` : undefined
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -176,7 +200,7 @@ export function CommandPalette() {
             }}
             onKeyDown={handleKeyDown}
             placeholder="Jump to route, module, symbol (validateUser, AuthService, redis)..."
-            className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-400 focus:outline-none"
             autoComplete="off"
           />
           <button
@@ -189,55 +213,64 @@ export function CommandPalette() {
           </button>
         </div>
 
-        <div className="max-h-[380px] overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {results.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-slate-400">
               No seeded modules, symbols, ADRs, or commits matched &ldquo;{query}&rdquo;.
             </div>
           ) : (
-            <ul className="space-y-0.5" role="listbox" aria-label="Search results">
+            <ul
+              id="command-palette-results"
+              className="space-y-0.5"
+              role="listbox"
+              aria-label="Search results"
+            >
               {results.map((hit, idx) => {
                 const Icon = KIND_ICON[hit.kind];
-                const isSelected = idx === selectedIndex;
+                const isSelected = idx === activeIndex;
                 return (
-                  <li key={hit.id} role="option" aria-selected={isSelected}>
-                    <button
-                      type="button"
-                      onClick={() => navigateToHit(hit)}
-                      onMouseEnter={() => setSelectedIndex(idx)}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors',
-                        isSelected
-                          ? 'bg-cyan-500/12 text-slate-50 ring-1 ring-cyan-500/35'
-                          : 'text-slate-300 hover:bg-slate-800/60'
-                      )}
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={cn(
-                            'flex h-7 w-7 shrink-0 items-center justify-center rounded border',
-                            hit.kind === 'symbol'
-                              ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
-                              : hit.kind === 'commit' || hit.kind === 'decision'
-                                ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
-                                : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
-                          )}
-                        >
-                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="truncate font-mono text-xs font-medium text-slate-100">
-                            {hit.title}
-                          </div>
-                          <div className="truncate text-xs text-slate-400">
-                            {hit.subtitle}
-                          </div>
+                  <li
+                    key={hit.id}
+                    id={`palette-opt-${hit.id}`}
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => navigateToHit(hit)}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors motion-reduce:transition-none',
+                      isSelected
+                        ? 'bg-cyan-500/12 text-slate-50 ring-1 ring-cyan-500/35'
+                        : 'text-slate-300 hover:bg-slate-800/60'
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className={cn(
+                          'flex h-7 w-7 shrink-0 items-center justify-center rounded border',
+                          hit.kind === 'symbol'
+                            ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+                            : hit.kind === 'commit' || hit.kind === 'decision'
+                              ? 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300'
+                              : 'border-slate-700/80 bg-slate-800/70 text-slate-300'
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs font-medium text-slate-100">
+                          {hit.title}
+                        </div>
+                        <div className="truncate text-xs text-slate-400">
+                          {hit.subtitle}
                         </div>
                       </div>
-                      <span className="shrink-0 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-400">
-                        {KIND_LABEL[hit.kind]}
-                      </span>
-                    </button>
+                    </div>
+                    <span className="shrink-0 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
+                      {KIND_LABEL[hit.kind]}
+                    </span>
                   </li>
                 );
               })}
@@ -266,7 +299,7 @@ export function CommandPalette() {
               dismiss
             </span>
           </div>
-          <span className="font-mono text-slate-500">Demo index · acme/commerce-api</span>
+          <span className="font-mono text-slate-400">Demo index · acme/commerce-api</span>
         </div>
       </div>
     </dialog>

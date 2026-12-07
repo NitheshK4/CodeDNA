@@ -12,7 +12,7 @@ export function SettingsDialog() {
     setSettingsOpen,
     showDemoBanners,
     setShowDemoBanners,
-    pushToast,
+    resetDemoState,
   } = useApp();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -40,10 +40,13 @@ export function SettingsDialog() {
       );
     };
     const onDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
+      pressedOutside = e.button === 0 && isOutside(e);
     };
     const onUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) setSettingsOpen(false);
+      if (e.button === 0 && pressedOutside && isOutside(e)) {
+        setSettingsOpen(false);
+      }
+      pressedOutside = false;
     };
     const onClose = () => setSettingsOpen(false);
 
@@ -57,35 +60,18 @@ export function SettingsDialog() {
     };
   }, [setSettingsOpen]);
 
-  const handleResetDemoState = () => {
-    try {
-      window.localStorage.removeItem('codedna:onboarding-completed');
-      window.localStorage.removeItem('codedna:recent-queries');
-      window.localStorage.setItem('codedna:show-demo-banners', 'true');
-      setShowDemoBanners(true);
-    } catch {
-      // ignore
-    }
-    pushToast({
-      title: 'Local demo preferences reset',
-      description: 'Cleared saved onboarding progress and query history.',
-      variant: 'info',
-    });
-    setSettingsOpen(false);
-  };
-
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="settings-dialog-title"
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="m-auto w-[min(560px,calc(100vw-2rem))] rounded-xl border border-slate-700/80 bg-[#0f141c] p-0 text-slate-100 shadow-2xl"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(560px,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-slate-700/80 bg-[#0f141c] p-0 text-slate-100 shadow-2xl"
     >
       <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
         <div>
-          <h1 id="settings-dialog-title" className="text-base font-semibold text-slate-100">
+          <h2 id="settings-dialog-title" className="text-base font-semibold text-slate-100">
             Workspace & Demo Configuration
-          </h1>
+          </h2>
           <p className="text-xs text-slate-400">
             Active dataset: {DEMO_REPOSITORY.slug} (Demo repository)
           </p>
@@ -114,9 +100,9 @@ export function SettingsDialog() {
         </div>
 
         <div className="space-y-2.5">
-          <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-400">
             Adapter Boundary (Future Backend)
-          </h2>
+          </h3>
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="rounded border border-slate-800 bg-[#0b0f16] p-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 font-mono text-slate-200">
@@ -129,7 +115,7 @@ export function SettingsDialog() {
                   ariaLabel="Copy health endpoint path"
                 />
               </div>
-              <p className="mt-1 text-slate-500">Status: Live Next.js demo route</p>
+              <p className="mt-1 text-slate-400">Status: Live Next.js demo route</p>
             </div>
             <div className="rounded border border-slate-800 bg-[#0b0f16] p-2.5 text-xs">
               <div className="flex items-center justify-between gap-2 font-mono text-slate-200">
@@ -142,7 +128,7 @@ export function SettingsDialog() {
                   ariaLabel="Copy graph endpoint path"
                 />
               </div>
-              <p className="mt-1 text-slate-500">Status: Live Next.js demo routes</p>
+              <p className="mt-1 text-slate-400">Status: Live Next.js demo routes</p>
             </div>
           </div>
         </div>
@@ -169,7 +155,7 @@ export function SettingsDialog() {
       <div className="flex items-center justify-between border-t border-slate-800 bg-[#0b0f16] px-5 py-3">
         <button
           type="button"
-          onClick={handleResetDemoState}
+          onClick={resetDemoState}
           className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100"
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
