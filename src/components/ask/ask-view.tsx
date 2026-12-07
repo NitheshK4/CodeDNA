@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   ChevronDown,
@@ -17,6 +17,7 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
+import { useApp } from '@/components/providers/app-context';
 import { codeDnaService } from '@/lib/services/codedna-service';
 import { formatAskBriefingMarkdown } from '@/lib/services/report-export';
 import { SUGGESTED_QUESTIONS } from '@/lib/data/ask-knowledge';
@@ -32,66 +33,160 @@ import { cn } from '@/lib/utils';
 
 const RECENT_STORAGE_KEY = 'codedna:recent-queries';
 
+function sanitizeStoredQueries(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    )
+  ).slice(0, 8);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 export function AskView() {
   const searchParams = useSearchParams();
-  const [queryInput, setQueryInput] = useState<string>(SUGGESTED_QUESTIONS[0]);
+  const router = useRouter();
+  const { demoResetVersion, pushToast } = useApp();
+
+  const initialQ = searchParams.get('q')?.trim() ?? '';
+  const [queryInput, setQueryInput] = useState<string>(
+    initialQ || SUGGESTED_QUESTIONS[0]
+  );
   const [recentQueries, setRecentQueries] = useState<string[]>(SUGGESTED_QUESTIONS);
   const [response, setResponse] = useState<AskResponse | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [reasoningOpen, setReasoningOpen] = useState<boolean>(true);
   const [provenanceFilter, setProvenanceFilter] = useState<'all' | EvidenceType>('all');
 
-  const runQuery = useCallback(async (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) return;
-    setIsLoading(true);
-    setQueryInput(trimmed);
-    setProvenanceFilter('all');
-
-    setRecentQueries((prev) => {
-      const next = [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, 8);
-      try {
-        window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-
-    const res = await codeDnaService.askCodebase(trimmed);
-    setResponse(res);
-    setIsLoading(false);
-  }, []);
+  const mountedRef = useRef<boolean>(true);
+  const requestSeqRef = useRef<number>(0);
+  const recentQueriesRef = useRef<string[]>(recentQueries);
+  const lastHandledUrlQRef = useRef<string | null>(null);
+  const prevResetVersionRef = useRef<number>(demoResetVersion);
 
   useEffect(() => {
+    recentQueriesRef.current = recentQueries;
+  }, [recentQueries]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const persistRecentQuery = useCallback((trimmed: string) => {
+    const next = [
+      trimmed,
+      ...recentQueriesRef.current.filter((item) => item !== trimmed),
+    ].slice(0, 8);
+    recentQueriesRef.current = next;
+    setRecentQueries(next);
+    try {
+      window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const runQuery = useCallback(
+    async (q: string) => {
+      const trimmed = q.trim();
+      if (!trimmed) return;
+
+      const reqId = ++requestSeqRef.current;
+      lastHandledUrlQRef.current = trimmed;
+      setIsLoading(true);
+      setLoadError(null);
+      setQueryInput(trimmed);
+      setProvenanceFilter('all');
+      persistRecentQuery(trimmed);
+
+      router.replace(`/ask?q=${encodeURIComponent(trimmed)}`, { scroll: false });
+
+      try {
+        const res = await codeDnaService.askCodebase(trimmed);
+        if (!mountedRef.current || reqId !== requestSeqRef.current) return;
+        setResponse(res);
+      } catch {
+        if (!mountedRef.current || reqId !== requestSeqRef.current) return;
+        setLoadError('Failed to execute CodeDNA query.');
+      } finally {
+        if (mountedRef.current && reqId === requestSeqRef.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [persistRecentQuery, router]
+  );
+
+  // Sync with URL query parameter and global demo resets
+  useEffect(() => {
+    const qParam = searchParams.get('q')?.trim() ?? '';
+    const resetTriggered = prevResetVersionRef.current !== demoResetVersion;
+    if (resetTriggered) {
+      prevResetVersionRef.current = demoResetVersion;
+    }
+
+    if (!resetTriggered && lastHandledUrlQRef.current === qParam && qParam !== '') {
+      return;
+    }
+
+    const reqId = ++requestSeqRef.current;
     let active = true;
-    const qParam = searchParams.get('q');
 
     const load = async () => {
-      try {
-        const saved = window.localStorage.getItem(RECENT_STORAGE_KEY);
-        if (saved && active) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setRecentQueries(parsed);
+      await Promise.resolve();
+      if (!active || !mountedRef.current || reqId !== requestSeqRef.current) return;
+
+      if (resetTriggered) {
+        recentQueriesRef.current = SUGGESTED_QUESTIONS;
+        setRecentQueries(SUGGESTED_QUESTIONS);
+      } else {
+        try {
+          const saved = window.localStorage.getItem(RECENT_STORAGE_KEY);
+          if (saved) {
+            const cleaned = sanitizeStoredQueries(JSON.parse(saved));
+            if (cleaned) {
+              recentQueriesRef.current = cleaned;
+              setRecentQueries(cleaned);
+            }
           }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
 
-      if (qParam) {
-        const res = await codeDnaService.askCodebase(qParam);
-        if (!active) return;
-        setQueryInput(qParam);
-        setResponse(res);
-        setIsLoading(false);
-      } else {
-        const { defaultResponse } = await codeDnaService.getAskInitialState();
-        if (!active) return;
-        setResponse(defaultResponse);
-        setQueryInput(defaultResponse.query);
-        setIsLoading(false);
+      setIsLoading(true);
+      setLoadError(null);
+      setProvenanceFilter('all');
+
+      try {
+        if (qParam) {
+          lastHandledUrlQRef.current = qParam;
+          setQueryInput(qParam);
+          persistRecentQuery(qParam);
+          const res = await codeDnaService.askCodebase(qParam);
+          if (!active || !mountedRef.current || reqId !== requestSeqRef.current) return;
+          setResponse(res);
+        } else {
+          lastHandledUrlQRef.current = '';
+          const { defaultResponse } = await codeDnaService.getAskInitialState();
+          if (!active || !mountedRef.current || reqId !== requestSeqRef.current) return;
+          setResponse(defaultResponse);
+          setQueryInput(defaultResponse.query);
+        }
+      } catch {
+        if (!active || !mountedRef.current || reqId !== requestSeqRef.current) return;
+        setLoadError('Failed to load Ask Codebase session.');
+      } finally {
+        if (active && mountedRef.current && reqId === requestSeqRef.current) {
+          setIsLoading(false);
+        }
       }
     };
 
@@ -99,30 +194,38 @@ export function AskView() {
     return () => {
       active = false;
     };
-  }, [searchParams]);
+  }, [demoResetVersion, persistRecentQuery, searchParams]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     runQuery(queryInput);
   };
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.key === 'Process') {
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (e.nativeEvent.isComposing || e.keyCode === 229) {
-        return;
-      }
+      if (isLoading) return;
       runQuery(queryInput);
     }
   };
 
   const handleResetHistory = () => {
+    recentQueriesRef.current = SUGGESTED_QUESTIONS;
     setRecentQueries(SUGGESTED_QUESTIONS);
     try {
       window.localStorage.removeItem(RECENT_STORAGE_KEY);
     } catch {
       // ignore
     }
+    pushToast({
+      title: 'Query history reset',
+      description: 'Restored default suggested architecture questions.',
+      variant: 'info',
+    });
   };
 
   return (
@@ -165,6 +268,7 @@ export function AskView() {
                   <li key={q}>
                     <button
                       type="button"
+                      aria-current={active ? 'true' : undefined}
                       onClick={() => runQuery(q)}
                       className={cn(
                         'w-full rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
@@ -203,7 +307,7 @@ export function AskView() {
                 >
                   Architecture Question
                 </label>
-                <span className="font-mono text-[10px] text-slate-500">
+                <span className="font-mono text-[10px] text-slate-400">
                   Enter to run · Shift+Enter for newline
                 </span>
               </div>
@@ -214,7 +318,7 @@ export function AskView() {
                 onChange={(e) => setQueryInput(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
                 placeholder="Ask about symbol impact, auth history, request flows, or module churn..."
-                className="w-full resize-none rounded-md border border-slate-800 bg-[#0b0f16] p-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/50"
+                className="w-full resize-none rounded-md border border-slate-800 bg-[#0b0f16] p-3 text-sm text-slate-100 placeholder:text-slate-400 focus:border-cyan-500/50"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -245,8 +349,16 @@ export function AskView() {
 
           {/* Answer Workspace */}
           {isLoading ? (
-            <SurfaceCard className="p-5 space-y-4" aria-busy="true" aria-label="Loading answer">
-              <div className="flex items-center gap-2 text-xs text-cyan-300">
+            <SurfaceCard
+              className="p-5 space-y-4"
+              aria-busy="true"
+              aria-label="Loading answer"
+            >
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center gap-2 text-xs text-cyan-300"
+              >
                 <Sparkles
                   className="h-4 w-4 animate-pulse motion-reduce:animate-none"
                   aria-hidden="true"
@@ -258,6 +370,10 @@ export function AskView() {
                 <SkeletonBlock className="h-28" />
                 <SkeletonBlock className="h-28" />
               </div>
+            </SurfaceCard>
+          ) : loadError ? (
+            <SurfaceCard className="p-5 text-sm text-rose-300">
+              {loadError}
             </SurfaceCard>
           ) : response ? (
             <div className="space-y-4">
@@ -272,6 +388,7 @@ export function AskView() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <CopyButton
+                      key={response.id}
                       value={formatAskBriefingMarkdown(response)}
                       label="Copy brief"
                       size="xs"
@@ -347,9 +464,9 @@ export function AskView() {
                           </li>
                         );
                       }
-                      return visibleAssertions.map((a, idx) => (
+                      return visibleAssertions.map((a) => (
                         <li
-                          key={idx}
+                          key={`${a.evidenceType}-${a.statement}`}
                           className="flex flex-col justify-between gap-2 rounded-md border border-slate-800 bg-[#0b0f16] p-3 sm:flex-row sm:items-start"
                         >
                           <span className="text-xs leading-relaxed text-slate-200">
@@ -369,6 +486,7 @@ export function AskView() {
                   <button
                     type="button"
                     aria-expanded={reasoningOpen}
+                    aria-controls="ask-reasoning-list"
                     onClick={() => setReasoningOpen((r) => !r)}
                     className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800/40"
                   >
@@ -382,7 +500,10 @@ export function AskView() {
                     </span>
                   </button>
                   {reasoningOpen && (
-                    <ol className="space-y-1.5 border-t border-slate-800 px-3 py-2.5 text-xs text-slate-300 list-decimal list-inside">
+                    <ol
+                      id="ask-reasoning-list"
+                      className="space-y-1.5 border-t border-slate-800 px-3 py-2.5 text-xs text-slate-300 list-decimal list-inside"
+                    >
                       {response.reasoningSteps.map((step, idx) => (
                         <li key={idx} className="leading-relaxed">
                           {step}
@@ -399,7 +520,7 @@ export function AskView() {
                   <h3 className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
                     Simulated Retrieval Trace (Demo Explanation UI)
                   </h3>
-                  <span className="font-mono text-[10px] text-slate-500">
+                  <span className="font-mono text-[10px] text-slate-400">
                     No live vector DB / LLM active
                   </span>
                 </div>
@@ -438,7 +559,7 @@ export function AskView() {
                     Affected Components ({response.affectedComponents.length})
                   </h3>
                   {response.affectedComponents.length === 0 ? (
-                    <p className="mt-3 text-xs text-slate-500">
+                    <p className="mt-3 text-xs text-slate-400">
                       No repository components matched this query.
                     </p>
                   ) : (
@@ -458,7 +579,7 @@ export function AskView() {
                                 {comp.role}
                               </div>
                             </div>
-                            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
                           </Link>
                         </li>
                       ))}
@@ -471,7 +592,7 @@ export function AskView() {
                     Source Evidence ({response.evidence.length})
                   </h3>
                   {response.evidence.length === 0 ? (
-                    <p className="mt-3 text-xs text-slate-500">
+                    <p className="mt-3 text-xs text-slate-400">
                       No source files, commits, or ADRs matched this query.
                     </p>
                   ) : (
