@@ -8,12 +8,13 @@ let lastAnnouncedCopyMessage = '';
 
 function legacyCopyText(text: string): boolean {
   const previousFocus = document.activeElement as HTMLElement | null;
+  const host = previousFocus?.closest('dialog') ?? document.body;
   const field = Object.assign(document.createElement('textarea'), {
     value: text,
   });
   field.setAttribute('readonly', '');
-  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
-  document.body.append(field);
+  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0;pointer-events:none';
+  host.append(field);
   field.select();
   try {
     return document.execCommand('copy');
@@ -43,21 +44,50 @@ export function CopyButton({
   className,
   size = 'xs',
 }: CopyButtonProps) {
+  const [trackedValue, setTrackedValue] = useState(value);
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [liveMessage, setLiveMessage] = useState('');
   const timerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  if (trackedValue !== value) {
+    setTrackedValue(value);
+    setStatus('idle');
+    setLiveMessage('');
+  }
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
       }
     };
   }, []);
 
-  const announce = (ok: boolean) => {
+  useEffect(() => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, [value]);
+
+  const announce = (ok: boolean) => {
+    if (!mountedRef.current) return;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
     }
 
     let message = ok ? 'Copied' : 'Copy failed';
@@ -68,42 +98,47 @@ export function CopyButton({
 
     setStatus(ok ? 'copied' : 'failed');
     setLiveMessage('');
-    window.requestAnimationFrame(() => {
-      setLiveMessage(message);
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (mountedRef.current) {
+        setLiveMessage(message);
+      }
     });
 
     timerRef.current = window.setTimeout(() => {
-      setStatus('idle');
-      setLiveMessage('');
       timerRef.current = null;
+      if (mountedRef.current) {
+        setStatus('idle');
+        setLiveMessage('');
+      }
     }, 2000);
   };
 
   const handleCopy = async () => {
-    const text = value.trim();
-    if (!text) return;
+    if (value.trim().length === 0) return;
 
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(value);
         announce(true);
         return;
       }
-      announce(legacyCopyText(text));
+      announce(legacyCopyText(value));
     } catch {
-      announce(legacyCopyText(text));
+      announce(legacyCopyText(value));
     }
   };
 
-  const buttonText =
-    status === 'copied'
+  const buttonText = label
+    ? status === 'copied'
       ? 'Copied'
       : status === 'failed'
         ? 'Copy failed'
-        : label;
+        : label
+    : undefined;
 
   return (
-    <span className="relative inline-flex items-center gap-1.5">
+    <span className="relative inline-flex items-center">
       <button
         type="button"
         onClick={handleCopy}
@@ -131,13 +166,20 @@ export function CopyButton({
         {buttonText ? <span>{buttonText}</span> : null}
       </button>
 
-      {/* Sibling live region outside the button so screen readers announce feedback cleanly */}
+      {/* Sibling live region outside the button; floating pill for icon-only buttons prevents layout shift */}
       <span
         role="status"
         className={cn(
-          'pointer-events-none text-[10px] font-mono transition-opacity motion-reduce:transition-none',
-          label ? 'visually-hidden' : liveMessage ? 'opacity-100' : 'opacity-0',
-          status === 'failed' ? 'text-rose-300' : 'text-emerald-300'
+          'pointer-events-none font-mono text-[10px] transition-opacity motion-reduce:transition-none',
+          label
+            ? 'visually-hidden'
+            : cn(
+                'absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded border px-1.5 py-0.5 shadow-md',
+                status === 'failed'
+                  ? 'border-rose-500/40 bg-[#120b0f] text-rose-300'
+                  : 'border-emerald-500/40 bg-[#0a1412] text-emerald-300',
+                liveMessage ? 'opacity-100' : 'opacity-0'
+              )
         )}
       >
         {liveMessage}
