@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeftRight,
   ArrowRight,
   Calendar,
+  Download,
   FileCode2,
   GitBranch,
   GitCommitHorizontal,
@@ -20,8 +21,15 @@ import {
   ShieldCheck,
   TestTube2,
   User,
+  X,
 } from 'lucide-react';
+import { useApp } from '@/components/providers/app-context';
 import { codeDnaService } from '@/lib/services/codedna-service';
+import {
+  formatCommitMarkdown,
+  formatTimelineDiffMarkdown,
+  triggerTextDownload,
+} from '@/lib/services/report-export';
 import { CommitRecord, DecisionRecord } from '@/lib/types/codedna';
 import {
   EvidenceBadge,
@@ -50,12 +58,18 @@ const VALID_CATEGORIES = new Set([
 export function TimelineView() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { pushToast } = useApp();
 
+  const urlSearchQuery = searchParams.get('q') ?? '';
   const [data, setData] = useState<TimelinePayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  const mountedRef = useRef(false);
+  const lastSyncedUrlQRef = useRef<string | null>(null);
+  const searchQuery = draftQuery ?? urlSearchQuery;
 
-  const selectedSha = searchParams.get('commit') ?? 'a74c903';
+  const commitParam = searchParams.get('commit');
+  const selectedSha = commitParam ?? 'a74c903';
   const rawCategory = searchParams.get('category') ?? 'all';
   const categoryFilter = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'all';
   const rawAuthor = searchParams.get('author') ?? 'all';
@@ -81,17 +95,66 @@ export function TimelineView() {
   );
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Sync URL ?q= updates without overwriting active user typing
+  useEffect(() => {
+    if (lastSyncedUrlQRef.current !== null && lastSyncedUrlQRef.current === urlSearchQuery) {
+      lastSyncedUrlQRef.current = null;
+      return;
+    }
+    queueMicrotask(() => {
+      if (mountedRef.current) {
+        setDraftQuery(null);
+      }
+    });
+  }, [urlSearchQuery]);
+
+  // Debounce draftQuery -> URL ?q= sync
+  useEffect(() => {
+    if (draftQuery === null) return;
+    const trimmed = draftQuery.trim();
+    if (trimmed === urlSearchQuery) return;
+    const timer = window.setTimeout(() => {
+      lastSyncedUrlQRef.current = trimmed;
+      updateTimelineParams({ q: trimmed || null });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [draftQuery, updateTimelineParams, urlSearchQuery]);
+
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
     codeDnaService
       .getTimelineData()
       .then((res) => {
-        if (active) {
+        if (mountedRef.current) {
           setLoadError(null);
           setData({ commits: res.commits, decisions: res.decisions });
         }
       })
       .catch(() => {
-        if (active) {
+        if (mountedRef.current) {
+          setLoadError('Failed to load temporal commit timeline.');
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    codeDnaService
+      .getTimelineData()
+      .then((res) => {
+        if (active && mountedRef.current) {
+          setLoadError(null);
+          setData({ commits: res.commits, decisions: res.decisions });
+        }
+      })
+      .catch(() => {
+        if (active && mountedRef.current) {
           setLoadError('Failed to load temporal commit timeline.');
         }
       });
@@ -176,14 +239,46 @@ export function TimelineView() {
     searchQuery.trim().length > 0;
 
   const resetTimelineFilters = () => {
-    setSearchQuery('');
+    setDraftQuery(null);
     updateTimelineParams({
+      q: null,
       category: null,
       author: null,
       year: null,
       milestones: null,
     });
   };
+
+  const hasValidCommitParam =
+    !commitParam ||
+    !data ||
+    data.commits.some(
+      (c) => c.shortSha === commitParam || c.sha === commitParam
+    );
+
+  const handleDownloadMarkdown = useCallback(
+    (filename: string, content: string, description: string) => {
+      const downloaded = triggerTextDownload(
+        filename,
+        content,
+        'text/markdown;charset=utf-8'
+      );
+      if (!downloaded) {
+        pushToast({
+          title: 'Download failed',
+          description: `Unable to export ${filename} in this browser environment.`,
+          variant: 'warning',
+        });
+        return;
+      }
+      pushToast({
+        title: `Downloaded ${filename}`,
+        description,
+        variant: 'success',
+      });
+    },
+    [pushToast]
+  );
 
   const selectedCommit = useMemo(() => {
     if (filteredCommits.length === 0) return null;
@@ -212,23 +307,36 @@ export function TimelineView() {
     const toCommit = chronological[endIdx];
     const spanCommits = chronological.slice(startIdx + 1, endIdx + 1);
 
-    const addedModules = Array.from(
-      new Set(spanCommits.flatMap((c) => c.diff.addedModules))
-    );
-    const addedSet = new Set(addedModules);
-    const removedModules = Array.from(
-      new Set(spanCommits.flatMap((c) => c.diff.removedModules))
-    );
-    const changedModules = Array.from(
-      new Set(spanCommits.flatMap((c) => c.diff.changedModules))
-    ).filter((m) => !addedSet.has(m));
+    const addedSet = new Set<string>();
+    const removedSet = new Set<string>();
+    const changedSet = new Set<string>();
+    for (const c of spanCommits) {
+      for (const m of c.diff.addedModules) {
+        if (removedSet.has(m)) removedSet.delete(m);
+        else addedSet.add(m);
+      }
+      for (const m of c.diff.removedModules) {
+        if (addedSet.has(m)) addedSet.delete(m);
+        else removedSet.add(m);
+      }
+      for (const m of c.diff.changedModules) {
+        changedSet.add(m);
+      }
+    }
+    const addedModules = Array.from(addedSet);
+    const removedModules = Array.from(removedSet);
+    const changedModules = Array.from(changedSet).filter((m) => !addedSet.has(m));
 
     const addedEdgesMap = new Map<string, CommitRecord['diff']['addedEdges'][number]>();
     const removedEdgesMap = new Map<string, CommitRecord['diff']['removedEdges'][number]>();
     for (const c of spanCommits) {
       for (const edge of c.diff.addedEdges) {
         const key = `${edge.from}->${edge.to}:${edge.type}`;
-        addedEdgesMap.set(key, edge);
+        if (removedEdgesMap.has(key)) {
+          removedEdgesMap.delete(key);
+        } else {
+          addedEdgesMap.set(key, edge);
+        }
       }
       for (const edge of c.diff.removedEdges) {
         const key = `${edge.from}->${edge.to}:${edge.type}`;
@@ -256,8 +364,17 @@ export function TimelineView() {
 
   if (loadError && !data) {
     return (
-      <SurfaceCard className="p-6 text-center text-sm text-rose-300">
-        {loadError}
+      <SurfaceCard className="p-6 text-center">
+        <div role="alert" className="space-y-3">
+          <p className="text-sm font-medium text-rose-300">{loadError}</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            Retry
+          </button>
+        </div>
       </SurfaceCard>
     );
   }
@@ -385,10 +502,32 @@ export function TimelineView() {
       {compareMode && comparisonDiff && (
         <SurfaceCard className="border-indigo-500/35 p-5 space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-4">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-100">
-                Side-by-Side Architecture Diff
-              </h2>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Side-by-Side Architecture Diff
+                </h2>
+                <CopyButton
+                  key={`${comparisonDiff.fromCommit.shortSha}-${comparisonDiff.toCommit.shortSha}`}
+                  value={formatTimelineDiffMarkdown(comparisonDiff)}
+                  label="Copy diff"
+                  size="xs"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadMarkdown(
+                      `diff-${comparisonDiff.fromCommit.shortSha}-to-${comparisonDiff.toCommit.shortSha}.md`,
+                      formatTimelineDiffMarkdown(comparisonDiff),
+                      `Saved architecture diff ${comparisonDiff.fromCommit.shortSha} → ${comparisonDiff.toCommit.shortSha}.`
+                    )
+                  }
+                  className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700/90 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  .md
+                </button>
+              </div>
               <p className="text-xs text-slate-400">
                 {comparisonDiff.isSameCommit
                   ? 'Selected the same baseline and target commit — choose two distinct snapshots to view transitions.'
@@ -605,6 +744,16 @@ export function TimelineView() {
         </SurfaceCard>
       )}
 
+      {!hasValidCommitParam && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+        >
+          Commit <span className="font-mono font-semibold">{commitParam}</span> was not found in the seeded history; showing{' '}
+          <span className="font-mono font-semibold">{selectedCommit?.shortSha ?? 'latest'}</span>.
+        </div>
+      )}
+
       {/* Filter Bar + Vertical Timeline + Detail Pane */}
       <SurfaceCard className="p-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -618,12 +767,30 @@ export function TimelineView() {
             </label>
             <input
               id="tl-search"
-              type="search"
+              type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => setDraftQuery(e.target.value)}
+              onBlur={() => {
+                if (draftQuery !== null && draftQuery.trim() === urlSearchQuery) {
+                  setDraftQuery(null);
+                }
+              }}
               placeholder="Search commits, SHA, file, or module..."
-              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-400"
+              className="w-full rounded-md border border-slate-800 bg-[#0b0f16] py-1.5 pl-8 pr-8 text-xs text-slate-100 placeholder:text-slate-400"
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftQuery(null);
+                  updateTimelineParams({ q: null });
+                }}
+                aria-label="Clear commit search"
+                className="absolute right-2 top-1.5 rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div>
@@ -851,9 +1018,31 @@ export function TimelineView() {
                       </span>
                     )}
                   </div>
-                  <span className="font-mono text-xs text-slate-400">
-                    Confidence: <strong className="text-emerald-300 uppercase">{selectedCommit.confidence}</strong>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyButton
+                      key={`md-${selectedCommit.sha}`}
+                      value={formatCommitMarkdown(selectedCommit)}
+                      label="Copy Markdown"
+                      size="xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDownloadMarkdown(
+                          `commit-${selectedCommit.shortSha}.md`,
+                          formatCommitMarkdown(selectedCommit),
+                          `Saved architectural summary for commit ${selectedCommit.shortSha}.`
+                        )
+                      }
+                      className="inline-flex min-h-6 items-center gap-1 rounded border border-slate-700/90 bg-[#0b0f16] px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-cyan-500/45 hover:text-cyan-200"
+                    >
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                      .md
+                    </button>
+                    <span className="font-mono text-xs text-slate-400">
+                      Confidence: <strong className="text-emerald-300 uppercase">{selectedCommit.confidence}</strong>
+                    </span>
+                  </div>
                 </div>
 
                 <h2 className="mt-2 text-base font-semibold text-slate-50">
@@ -990,16 +1179,18 @@ export function TimelineView() {
                     </Link>
                   );
                 })}
-                {selectedCommit.affectedModules.slice(0, 3).map((mod) => (
-                  <Link
-                    key={mod}
-                    href={`/architecture?module=${encodeURIComponent(mod)}`}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-500"
-                  >
-                    Inspect {mod}
-                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                  </Link>
-                ))}
+                {selectedCommit.affectedModules
+                  .filter((mod) => mod !== 'tests')
+                  .map((mod) => (
+                    <Link
+                      key={mod}
+                      href={`/architecture?module=${encodeURIComponent(mod)}`}
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#0b0f16] px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:border-slate-500"
+                    >
+                      Inspect {mod}
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    </Link>
+                  ))}
               </div>
             </div>
           ) : (
