@@ -1,9 +1,37 @@
 import type {
   AskResponse,
+  CommitRecord,
   DecisionRecord,
   ImpactAnalysisResult,
   UndocumentedDecision,
 } from '@/lib/types/codedna';
+
+/** Collapses multiline whitespace to preserve single-line Markdown headings and list items. */
+export function sanitizeMarkdownLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/** Strips unsafe path separators and control characters from download filenames. */
+export function sanitizeDownloadFilename(filename: string): string {
+  const base = filename
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/[\u0000-\u001F\u007F<>:"|?*]/g, '_')
+    .replace(/^\.+/, '')
+    .trim();
+  return base || 'codedna-export.txt';
+}
+
+export interface TimelineDiffReportInput {
+  fromCommit: CommitRecord;
+  toCommit: CommitRecord;
+  commitCount: number;
+  addedModules: string[];
+  removedModules: string[];
+  changedModules: string[];
+  addedEdges: CommitRecord['diff']['addedEdges'];
+  removedEdges: CommitRecord['diff']['removedEdges'];
+}
 
 /**
  * Formats an ImpactAnalysisResult into a structured Markdown briefing
@@ -15,7 +43,7 @@ export function formatImpactReportMarkdown(result: ImpactAnalysisResult): string
   const boundaryItems = [...result.affectedApis, ...result.databaseTouchpoints];
 
   const lines: string[] = [
-    `# Blast Radius Report: ${result.target.symbolName}`,
+    `# Blast Radius Report: ${sanitizeMarkdownLine(result.target.symbolName)}`,
     '',
     `- **File:** \`${result.target.filePath}:${result.target.lineRange}\``,
     `- **Proposed Change:** \`${result.changeType}\``,
@@ -27,7 +55,7 @@ export function formatImpactReportMarkdown(result: ImpactAnalysisResult): string
     ...(result.directDependents.length > 0
       ? result.directDependents.map(
           (item) =>
-            `- **[${item.severity.toUpperCase()}]** \`${item.name}\` (\`${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''}\`) — ${item.whyAffected}`
+            `- **[${item.severity.toUpperCase()}]** \`${sanitizeMarkdownLine(item.name)}\` (\`${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''}\`) — ${sanitizeMarkdownLine(item.whyAffected)}`
         )
       : ['- None']),
     '',
@@ -35,24 +63,28 @@ export function formatImpactReportMarkdown(result: ImpactAnalysisResult): string
     ...(result.transitiveDependents.length > 0
       ? result.transitiveDependents.map(
           (item) =>
-            `- **[${item.severity.toUpperCase()}]** \`${item.name}\` (\`${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''}\`) — ${item.whyAffected}`
+            `- **[${item.severity.toUpperCase()}]** \`${sanitizeMarkdownLine(item.name)}\` (\`${item.filePath}${item.lineRange ? `:${item.lineRange}` : ''}\`) — ${sanitizeMarkdownLine(item.whyAffected)}`
         )
       : ['- None']),
     '',
     `## API & Database Boundaries (${apiLabel}, ${dbLabel})`,
     ...(boundaryItems.length > 0
-      ? boundaryItems.map((item) => `- \`${item.name}\`: ${item.whyAffected}`)
+      ? boundaryItems.map(
+          (item) =>
+            `- \`${sanitizeMarkdownLine(item.name)}\`: ${sanitizeMarkdownLine(item.whyAffected)}`
+        )
       : ['- None']),
     '',
     `## Required Tests (${result.affectedTests.length})`,
     ...(result.affectedTests.length > 0
-      ? result.affectedTests.map((t) => `- \`${t.name}\``)
+      ? result.affectedTests.map((t) => `- \`${sanitizeMarkdownLine(t.name)}\``)
       : ['- None']),
     '',
     '## Migration & Verification Plan',
     ...(result.recommendations.length > 0
       ? result.recommendations.map(
-          (rec) => `- **${rec.priority} · ${rec.title}:** ${rec.detail}`
+          (rec) =>
+            `- **${rec.priority} · ${sanitizeMarkdownLine(rec.title)}:** ${sanitizeMarkdownLine(rec.detail)}`
         )
       : ['- None']),
   ];
@@ -70,11 +102,11 @@ export function formatDecisionMarkdown(decision: DecisionRecord): string {
       : 'None';
 
   const lines: string[] = [
-    `# ${decision.code}: ${decision.title}`,
+    `# ${sanitizeMarkdownLine(decision.code)}: ${sanitizeMarkdownLine(decision.title)}`,
     '',
     `- **Status:** ${decision.status}`,
     `- **Date:** ${decision.date}`,
-    `- **Owner:** ${decision.owner}`,
+    `- **Owner:** ${sanitizeMarkdownLine(decision.owner)}`,
     `- **Evidence Quality:** ${decision.evidenceQuality}`,
     `- **Related Modules:** ${relatedModules}`,
     '',
@@ -87,16 +119,16 @@ export function formatDecisionMarkdown(decision: DecisionRecord): string {
     '## Alternatives Considered',
     ...(decision.alternativesConsidered.length > 0
       ? decision.alternativesConsidered.flatMap((alt) => [
-          `### ${alt.option}`,
-          `- **Pros:** ${alt.pros}`,
-          `- **Cons:** ${alt.cons}`,
-          `- **Why rejected:** ${alt.rejectedReason}`,
+          `### ${sanitizeMarkdownLine(alt.option)}`,
+          `- **Pros:** ${sanitizeMarkdownLine(alt.pros)}`,
+          `- **Cons:** ${sanitizeMarkdownLine(alt.cons)}`,
+          `- **Why rejected:** ${sanitizeMarkdownLine(alt.rejectedReason)}`,
           '',
         ])
       : ['- None documented', '']),
     '## Consequences',
     ...(decision.consequences.length > 0
-      ? decision.consequences.map((item) => `- ${item}`)
+      ? decision.consequences.map((item) => `- ${sanitizeMarkdownLine(item)}`)
       : ['- None documented']),
     '',
     '## Related Files',
@@ -130,13 +162,13 @@ export function draftAdrFromUndocumented(
       : 'None';
 
   return [
-    `# ${code}: ${item.title}`,
+    `# ${code}: ${sanitizeMarkdownLine(item.title)}`,
     '',
     '- **Status:** Proposed (Drafted from CodeDNA static/history inference — owner review required)',
     '- **Date:** Draft (pending owner review)',
     '- **Owner:** TBD — assign module owner',
     `- **Confidence:** ${item.confidence}`,
-    `- **Detected From:** ${item.detectedFrom}`,
+    `- **Detected From:** ${sanitizeMarkdownLine(item.detectedFrom)}`,
     `- **Affected Modules:** ${affected}`,
     '',
     '## Context & Observed Pattern',
@@ -163,12 +195,12 @@ export function draftAdrFromUndocumented(
  * explicit provenance tags for every assertion.
  */
 export function formatAskBriefingMarkdown(response: AskResponse): string {
-  const headingQuery = response.query.replace(/\s+/g, ' ').trim();
+  const headingQuery = sanitizeMarkdownLine(response.query);
   const lines: string[] = [
     `# CodeDNA Architecture Answer: ${headingQuery}`,
     '',
     `- **Confidence:** ${response.confidence}`,
-    `- **Note:** ${response.confidenceNote}`,
+    `- **Note:** ${sanitizeMarkdownLine(response.confidenceNote)}`,
     '',
     '## Conclusion',
     response.conclusion,
@@ -176,19 +208,22 @@ export function formatAskBriefingMarkdown(response: AskResponse): string {
     '## Statement Provenance',
     ...(response.assertions.length > 0
       ? response.assertions.map(
-          (a) => `- [${a.evidenceType.toUpperCase()}] ${a.statement}`
+          (a) => `- [${a.evidenceType.toUpperCase()}] ${sanitizeMarkdownLine(a.statement)}`
         )
       : ['- None']),
     '',
     '## Reasoning Steps',
     ...(response.reasoningSteps.length > 0
-      ? response.reasoningSteps.map((step, idx) => `${idx + 1}. ${step}`)
+      ? response.reasoningSteps.map(
+          (step, idx) => `${idx + 1}. ${sanitizeMarkdownLine(step)}`
+        )
       : ['- None']),
     '',
     `## Affected Components (${response.affectedComponents.length})`,
     ...(response.affectedComponents.length > 0
       ? response.affectedComponents.map(
-          (comp) => `- \`${comp.name}\` (${comp.moduleId}) — ${comp.role}`
+          (comp) =>
+            `- \`${sanitizeMarkdownLine(comp.name)}\` (${comp.moduleId}) — ${sanitizeMarkdownLine(comp.role)}`
         )
       : ['- None']),
     '',
@@ -196,9 +231,105 @@ export function formatAskBriefingMarkdown(response: AskResponse): string {
     ...(response.evidence.length > 0
       ? response.evidence.map(
           (ev) =>
-            `- **${ev.title}** (\`${ev.reference}\`, ${ev.evidenceType}): ${ev.snippet}`
+            `- **${sanitizeMarkdownLine(ev.title)}** (\`${sanitizeMarkdownLine(ev.reference)}\`, ${ev.evidenceType}): ${sanitizeMarkdownLine(ev.snippet)}`
         )
       : ['- None found in seeded snapshot.']),
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * Formats a single timeline CommitRecord into a structured Markdown changelog briefing.
+ */
+export function formatCommitMarkdown(commit: CommitRecord): string {
+  const lines: string[] = [
+    `# Commit ${commit.shortSha}: ${sanitizeMarkdownLine(commit.title)}`,
+    '',
+    `- **SHA:** \`${commit.sha}\``,
+    `- **Date:** ${commit.date}`,
+    `- **Author:** ${sanitizeMarkdownLine(commit.author)} (${sanitizeMarkdownLine(commit.authorRole)})`,
+    `- **Category:** \`${commit.category}\`${commit.tag ? ` · **Tag:** \`${commit.tag}\`` : ''}`,
+    `- **Confidence:** ${commit.confidence.toUpperCase()}`,
+    '',
+    '## Commit Message',
+    `> ${sanitizeMarkdownLine(commit.message)}`,
+    '',
+    '## Architectural Impact',
+    `- **[DOCUMENTED Consequence]** ${sanitizeMarkdownLine(commit.consequence)}`,
+    `- **[INFERRED Graph & Churn]** ${sanitizeMarkdownLine(commit.inferredImpact)}`,
+    '',
+    '## State Transition',
+    `- **Before:** ${sanitizeMarkdownLine(commit.diff.beforeSummary)}`,
+    `- **After:** ${sanitizeMarkdownLine(commit.diff.afterSummary)}`,
+    '',
+    `## Dependency Transitions (${commit.diff.addedEdges.length + commit.diff.removedEdges.length})`,
+    ...(commit.diff.addedEdges.length === 0 && commit.diff.removedEdges.length === 0
+      ? ['- None']
+      : [
+          ...commit.diff.addedEdges.map(
+            (e) => `+ \`${e.from} -> ${e.to}\` (${e.type}): ${sanitizeMarkdownLine(e.reason)}`
+          ),
+          ...commit.diff.removedEdges.map(
+            (e) => `- \`${e.from} x ${e.to}\` (${e.type}): ${sanitizeMarkdownLine(e.reason)}`
+          ),
+        ]),
+    '',
+    `## Changed Files (${commit.changedFiles.length})`,
+    ...(commit.changedFiles.length > 0
+      ? commit.changedFiles.map((f) => `- \`${f}\``)
+      : ['- None']),
+    '',
+    `## Affected Tests (${commit.affectedTests.length})`,
+    ...(commit.affectedTests.length > 0
+      ? commit.affectedTests.map((t) => `- \`${t}\``)
+      : ['- None']),
+  ];
+
+  return lines.join('\n');
+}
+
+/**
+ * Formats a side-by-side chronological architecture comparison diff into Markdown.
+ */
+export function formatTimelineDiffMarkdown(diff: TimelineDiffReportInput): string {
+  const lines: string[] = [
+    `# Architecture Diff: ${diff.fromCommit.shortSha} → ${diff.toCommit.shortSha}`,
+    '',
+    `- **Baseline:** \`${diff.fromCommit.shortSha}\` (${diff.fromCommit.date}) — ${sanitizeMarkdownLine(diff.fromCommit.title)}`,
+    `- **Target:** \`${diff.toCommit.shortSha}\` (${diff.toCommit.date}) — ${sanitizeMarkdownLine(diff.toCommit.title)}`,
+    `- **Transitions:** ${diff.commitCount}`,
+    '',
+    '## State Summaries',
+    `- **Before (${diff.fromCommit.shortSha}):** ${sanitizeMarkdownLine(diff.fromCommit.diff.afterSummary)}`,
+    `- **After (${diff.toCommit.shortSha}):** ${sanitizeMarkdownLine(diff.toCommit.diff.afterSummary)}`,
+    '',
+    `## Added Modules (${diff.addedModules.length})`,
+    ...(diff.addedModules.length > 0
+      ? diff.addedModules.map((m) => `- \`${m}\``)
+      : ['- None']),
+    '',
+    `## Removed Modules (${diff.removedModules.length})`,
+    ...(diff.removedModules.length > 0
+      ? diff.removedModules.map((m) => `- \`${m}\``)
+      : ['- None']),
+    '',
+    `## Modified Modules (${diff.changedModules.length})`,
+    ...(diff.changedModules.length > 0
+      ? diff.changedModules.map((m) => `- \`${m}\``)
+      : ['- None']),
+    '',
+    `## Edge Transitions (${diff.addedEdges.length + diff.removedEdges.length})`,
+    ...(diff.addedEdges.length === 0 && diff.removedEdges.length === 0
+      ? ['- None']
+      : [
+          ...diff.addedEdges.map(
+            (e) => `+ \`${e.from} -> ${e.to}\` (${e.type}): ${sanitizeMarkdownLine(e.reason)}`
+          ),
+          ...diff.removedEdges.map(
+            (e) => `- \`${e.from} x ${e.to}\` (${e.type}): ${sanitizeMarkdownLine(e.reason)}`
+          ),
+        ]),
   ];
 
   return lines.join('\n');
@@ -220,7 +351,7 @@ export function triggerTextDownload(
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = filename;
+  anchor.download = sanitizeDownloadFilename(filename);
 
   try {
     document.body.append(anchor);
