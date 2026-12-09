@@ -17,6 +17,7 @@ import {
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   Filter,
   GitCommitHorizontal,
@@ -24,6 +25,7 @@ import {
   Layers,
   Map as MapIcon,
   Maximize2,
+  MessageSquareCode,
   RefreshCw,
   RotateCcw,
   Route,
@@ -93,25 +95,39 @@ const CORE_MODULE_IDS = new Set([
 const FIT_VIEW_OPTIONS = { padding: 0.16 };
 const PRO_OPTIONS = { hideAttribution: true };
 
-// Deterministic alternative "Force-clustered" positions covering core & supporting modules
+// Deterministic alternative "Force-clustered" positions covering all 31 repository modules
 const FORCE_POSITIONS: Record<string, { x: number; y: number }> = {
+  'tests/load': { x: -130, y: 260 },
+  'packages/validation': { x: 140, y: -50 },
+  'packages/shared-errors': { x: 140, y: 90 },
   'apps/api': { x: 140, y: 260 },
+  'modules/cart': { x: 140, y: 420 },
+  tests: { x: 140, y: 560 },
+  'apps/worker': { x: 140, y: 700 },
+  'apps/admin-api': { x: 140, y: 840 },
+  'packages/config': { x: 430, y: -190 },
+  'infrastructure/secrets': { x: 430, y: -60 },
   'modules/auth': { x: 430, y: 70 },
   'modules/users': { x: 430, y: 210 },
   'modules/checkout': { x: 460, y: 370 },
-  'modules/cart': { x: 220, y: 450 },
-  'modules/orders': { x: 760, y: 270 },
-  'modules/payments': { x: 760, y: 440 },
-  'modules/fraud': { x: 520, y: 560 },
-  'modules/catalog': { x: 1030, y: 90 },
-  'modules/inventory': { x: 1030, y: 370 },
+  'modules/fraud': { x: 460, y: 540 },
+  'modules/pricing': { x: 460, y: 690 },
+  'modules/webhooks': { x: 460, y: 840 },
+  'modules/notifications': { x: 460, y: 980 },
+  'infrastructure/observability': { x: 750, y: -70 },
   'infrastructure/cache': { x: 750, y: 70 },
+  'modules/orders': { x: 760, y: 250 },
+  'modules/payments': { x: 760, y: 430 },
+  'modules/shipping': { x: 760, y: 590 },
+  'packages/events': { x: 760, y: 740 },
+  'modules/catalog': { x: 1040, y: 80 },
   'infrastructure/database': { x: 1050, y: 230 },
-  'infrastructure/secrets': { x: 430, y: -60 },
-  'packages/shared-errors': { x: 140, y: 90 },
-  'scripts/migrations': { x: 1050, y: 650 },
-  'analytics/reconciliation': { x: 1040, y: 530 },
-  tests: { x: 140, y: 560 },
+  'modules/inventory': { x: 1040, y: 380 },
+  'analytics/reconciliation': { x: 1040, y: 520 },
+  'scripts/migrations': { x: 1050, y: 660 },
+  'analytics/feature-store': { x: 1040, y: 800 },
+  'analytics/ltv-pipeline': { x: 1040, y: 940 },
+  'analytics/anomaly-detector': { x: 1040, y: 1080 },
 };
 
 interface ExplorerPayload {
@@ -145,7 +161,9 @@ function ArchitectureExplorerInner() {
   const [pathTracingEnabled, setPathTracingEnabled] = useState<boolean>(false);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const pendingFitRef = useRef<boolean>(false);
+  const mountedRef = useRef(false);
 
+  const showAllModules = searchParams.get('scope') === 'all';
   const circularOnly = searchParams.get('circular') === 'true';
   const checkoutFlowActive = !circularOnly && searchParams.get('flow') === 'checkout';
   const langParam = searchParams.get('language');
@@ -158,17 +176,41 @@ function ArchitectureExplorerInner() {
     modParam ?? (circularOnly ? 'modules/orders' : 'modules/checkout');
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
     codeDnaService
       .getArchitectureGraph()
       .then((res) => {
-        if (active) {
+        if (mountedRef.current) {
           setLoadError(null);
           setData(res);
         }
       })
       .catch(() => {
-        if (active) {
+        if (mountedRef.current) {
+          setLoadError('Failed to load architecture dependency graph.');
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    codeDnaService
+      .getArchitectureGraph()
+      .then((res) => {
+        if (active && mountedRef.current) {
+          setLoadError(null);
+          setData(res);
+        }
+      })
+      .catch(() => {
+        if (active && mountedRef.current) {
           setLoadError('Failed to load architecture dependency graph.');
         }
       });
@@ -190,10 +232,11 @@ function ArchitectureExplorerInner() {
     [router, searchParams]
   );
 
-  // Core graph modules by default; expand to all 31 repository modules when searching or filtering
+  // Core graph modules by default; expand to all 31 repository modules when toggled, searching, or filtering
   const visibleModules = useMemo(() => {
     if (!data) return [];
     const hasExplicitScope =
+      showAllModules ||
       Boolean(searchTerm.trim()) ||
       languageFilter !== 'All' ||
       riskFilter !== 'All';
@@ -217,7 +260,7 @@ function ArchitectureExplorerInner() {
       if (riskFilter !== 'All' && m.health !== riskFilter) return false;
       return true;
     });
-  }, [data, languageFilter, riskFilter, searchTerm, selectedModuleId]);
+  }, [data, languageFilter, riskFilter, searchTerm, selectedModuleId, showAllModules]);
 
   const visibleModuleSet = useMemo(
     () => new Set(visibleModules.map((m) => m.id)),
@@ -272,6 +315,7 @@ function ArchitectureExplorerInner() {
     setPathTracingEnabled(false);
     pendingFitRef.current = true;
     updateUrlParam({
+      scope: null,
       circular: null,
       flow: null,
       language: null,
@@ -280,6 +324,7 @@ function ArchitectureExplorerInner() {
   }, [updateUrlParam]);
 
   const hasCustomGraphState =
+    showAllModules ||
     Boolean(searchTerm.trim()) ||
     riskFilter !== 'All' ||
     languageFilter !== 'All' ||
@@ -536,10 +581,22 @@ function ArchitectureExplorerInner() {
     return IMPACT_TARGETS.find((t) => t.moduleId === selectedModule.id) ?? null;
   }, [selectedModule]);
 
+  const hasValidModuleParam =
+    !modParam || !data || data.modules.some((m) => m.id === modParam);
+
   if (loadError && !data) {
     return (
-      <SurfaceCard className="p-6 text-center text-sm text-rose-300">
-        {loadError}
+      <SurfaceCard className="p-6 text-center">
+        <div role="alert" className="space-y-3">
+          <p className="text-sm font-medium text-rose-300">{loadError}</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            Retry
+          </button>
+        </div>
       </SurfaceCard>
     );
   }
@@ -578,6 +635,24 @@ function ArchitectureExplorerInner() {
           >
             <Filter className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
             Filters
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={showAllModules}
+            onClick={() => {
+              pendingFitRef.current = true;
+              updateUrlParam({ scope: showAllModules ? null : 'all' });
+            }}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors',
+              showAllModules
+                ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                : 'border-slate-700 bg-[#11161f] text-slate-300 hover:border-indigo-500/40 hover:text-indigo-200'
+            )}
+          >
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            {showAllModules ? `All ${data.modules.length} modules` : 'Show all 31 modules'}
           </button>
 
           <button
@@ -629,6 +704,15 @@ function ArchitectureExplorerInner() {
       </div>
 
       {/* Main 3-Pane Explorer */}
+      {!hasValidModuleParam && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs text-amber-200"
+        >
+          Module <span className="font-mono font-semibold">{modParam}</span> was not found in the repository graph; select any node below to inspect it.
+        </div>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-12">
         {/* Left Filter Rail */}
         <SurfaceCard
@@ -785,23 +869,37 @@ function ArchitectureExplorerInner() {
             </div>
 
             <div className="space-y-2">
-              <div>
-                <label htmlFor="path-from" className="text-[11px] text-slate-400">
-                  From module
-                </label>
-                <select
-                  id="path-from"
-                  value={effectivePathFrom}
-                  onChange={(e) => setPathFrom(e.target.value)}
-                  disabled={visibleModules.length === 0}
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200 disabled:opacity-50"
+              <div className="flex items-end gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <label htmlFor="path-from" className="text-[11px] text-slate-400">
+                    From module
+                  </label>
+                  <select
+                    id="path-from"
+                    value={effectivePathFrom}
+                    onChange={(e) => setPathFrom(e.target.value)}
+                    disabled={visibleModules.length === 0}
+                    className="mt-0.5 w-full rounded border border-slate-800 bg-[#11161f] px-2 py-1 font-mono text-[11px] text-slate-200 disabled:opacity-50"
+                  >
+                    {visibleModules.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Swap source and target modules"
+                  disabled={visibleModules.length < 2}
+                  onClick={() => {
+                    setPathFrom(effectivePathTo);
+                    setPathTo(effectivePathFrom);
+                  }}
+                  className="mb-0.5 rounded border border-slate-800 bg-[#11161f] p-1.5 text-indigo-300 hover:border-indigo-500/50 hover:text-indigo-200 disabled:opacity-40"
                 >
-                  {visibleModules.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
+                  <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
+                </button>
               </div>
               <div>
                 <label htmlFor="path-to" className="text-[11px] text-slate-400">
@@ -953,9 +1051,6 @@ function ArchitectureExplorerInner() {
               nodeTypes={nodeTypes}
               nodesConnectable={false}
               onNodesChange={handleNodesChange}
-              onNodeClick={(_event, node) => {
-                updateUrlParam({ module: node.id });
-              }}
               fitView
               fitViewOptions={FIT_VIEW_OPTIONS}
               minZoom={0.35}
@@ -968,7 +1063,7 @@ function ArchitectureExplorerInner() {
                 size={1}
                 color="#1e293b"
               />
-              {showMinimap && (
+              {showMinimap && visibleModules.length > 0 && (
                 <MiniMap
                   nodeColor={(node) => {
                     const mod = (node.data as ModuleFlowNode['data'])?.module;
@@ -981,6 +1076,25 @@ function ArchitectureExplorerInner() {
                 />
               )}
             </ReactFlow>
+
+            {visibleModules.length === 0 && (
+              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-[#080b10]/85 p-6 text-center backdrop-blur-[1px]">
+                <p className="text-sm font-medium text-slate-200">
+                  No repository modules match the active filters.
+                </p>
+                <p className="text-xs text-slate-400">
+                  Adjust the search term, language, or health filter to display graph nodes.
+                </p>
+                <button
+                  type="button"
+                  onClick={resetExplorer}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/45 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reset graph filters
+                </button>
+              </div>
+            )}
 
             {/* Legend */}
             <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md border border-slate-800/90 bg-[#0b0f16]/90 px-2.5 py-1.5 text-[10px] text-slate-300 backdrop-blur-sm">
@@ -1260,8 +1374,20 @@ function ArchitectureExplorerInner() {
                 <button
                   type="button"
                   onClick={() => {
+                    const nextTarget =
+                      effectivePathTo !== selectedModule.id
+                        ? effectivePathTo
+                        : selectedRelations.outgoing.find((e) =>
+                            visibleModuleSet.has(e.target)
+                          )?.target ??
+                          selectedRelations.incoming.find((e) =>
+                            visibleModuleSet.has(e.source)
+                          )?.source ??
+                          visibleModules.find((m) => m.id !== selectedModule.id)?.id ??
+                          effectivePathTo;
                     updateUrlParam({ circular: null, flow: null });
                     setPathFrom(selectedModule.id);
+                    if (nextTarget) setPathTo(nextTarget);
                     setPathTracingEnabled(true);
                   }}
                   className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#111722] px-2.5 py-1.5 text-xs text-slate-300 hover:border-slate-600"
@@ -1269,6 +1395,13 @@ function ArchitectureExplorerInner() {
                   <GitCompare className="h-3.5 w-3.5" aria-hidden="true" />
                   Trace from
                 </button>
+                <Link
+                  href={`/ask?q=${encodeURIComponent(`Tell me about ${selectedModule.name}`)}`}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-800 bg-[#0b0f16] px-2.5 py-1.5 text-xs text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200"
+                >
+                  <MessageSquareCode className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                  Ask Codebase about {selectedModule.name}
+                </Link>
               </div>
             </div>
           ) : (
