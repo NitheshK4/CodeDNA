@@ -32,6 +32,7 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { cn } from '@/lib/utils';
 
 const RECENT_STORAGE_KEY = 'codedna:recent-queries';
+const MAX_QUERY_LENGTH = 500;
 
 function sanitizeStoredQueries(raw: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
@@ -51,7 +52,7 @@ export function AskView() {
   const router = useRouter();
   const { demoResetVersion, pushToast } = useApp();
 
-  const initialQ = searchParams.get('q')?.trim() ?? '';
+  const initialQ = (searchParams.get('q')?.trim() ?? '').slice(0, MAX_QUERY_LENGTH);
   const [queryInput, setQueryInput] = useState<string>(
     initialQ || SUGGESTED_QUESTIONS[0]
   );
@@ -95,7 +96,7 @@ export function AskView() {
 
   const runQuery = useCallback(
     async (q: string) => {
-      const trimmed = q.trim();
+      const trimmed = q.trim().slice(0, MAX_QUERY_LENGTH);
       if (!trimmed) return;
 
       const reqId = ++requestSeqRef.current;
@@ -126,7 +127,7 @@ export function AskView() {
 
   // Sync with URL query parameter and global demo resets
   useEffect(() => {
-    const qParam = searchParams.get('q')?.trim() ?? '';
+    const qParam = (searchParams.get('q')?.trim() ?? '').slice(0, MAX_QUERY_LENGTH);
     const resetTriggered = prevResetVersionRef.current !== demoResetVersion;
     if (resetTriggered) {
       prevResetVersionRef.current = demoResetVersion;
@@ -314,12 +315,18 @@ export function AskView() {
               <textarea
                 id="ask-composer"
                 rows={3}
+                maxLength={MAX_QUERY_LENGTH}
                 value={queryInput}
                 onChange={(e) => setQueryInput(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
                 placeholder="Ask about symbol impact, auth history, request flows, or module churn..."
                 className="w-full resize-none rounded-md border border-slate-800 bg-[#0b0f16] p-3 text-sm text-slate-100 placeholder:text-slate-400 focus:border-cyan-500/50"
               />
+              {queryInput.length >= 400 && (
+                <div className="text-right font-mono text-[10px] text-slate-400">
+                  {queryInput.length}/{MAX_QUERY_LENGTH} chars
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -372,8 +379,17 @@ export function AskView() {
               </div>
             </SurfaceCard>
           ) : loadError ? (
-            <SurfaceCard className="p-5 text-sm text-rose-300">
-              {loadError}
+            <SurfaceCard className="p-5">
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-sm text-rose-300">{loadError}</span>
+                <button
+                  type="button"
+                  onClick={() => runQuery(queryInput || SUGGESTED_QUESTIONS[0])}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  Retry
+                </button>
+              </div>
             </SurfaceCard>
           ) : response ? (
             <div className="space-y-4">
@@ -431,22 +447,29 @@ export function AskView() {
                           { id: 'inferred', label: 'Inferred' },
                           { id: 'not_found', label: 'Not found' },
                         ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={provenanceFilter === opt.id}
-                          onClick={() => setProvenanceFilter(opt.id)}
-                          className={cn(
-                            'rounded border px-2 py-0.5 font-mono text-[10px] transition-colors',
-                            provenanceFilter === opt.id
-                              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                              : 'border-slate-800 bg-[#0b0f16] text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                      ).map((opt) => {
+                        const count =
+                          opt.id === 'all'
+                            ? response.assertions.length
+                            : response.assertions.filter((a) => a.evidenceType === opt.id)
+                                .length;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={provenanceFilter === opt.id}
+                            onClick={() => setProvenanceFilter(opt.id)}
+                            className={cn(
+                              'rounded border px-2 py-0.5 font-mono text-[10px] transition-colors',
+                              provenanceFilter === opt.id
+                                ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                                : 'border-slate-800 bg-[#0b0f16] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                            )}
+                          >
+                            {opt.label} ({count})
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                   <ul className="space-y-2">

@@ -3,15 +3,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  Activity,
   ArrowRight,
   CheckCircle2,
   Circle,
   Clock,
-  Compass,
   GraduationCap,
+  History,
   Layers,
+  MessageSquareCode,
+  Network,
   Rocket,
   RotateCcw,
+  Scale,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/app-context';
 import { codeDnaService } from '@/lib/services/codedna-service';
@@ -20,6 +24,17 @@ import { HealthBadge, SkeletonBlock, SurfaceCard } from '@/components/ui/primiti
 import { cn } from '@/lib/utils';
 
 const ONBOARDING_STORAGE_KEY = 'codedna:onboarding-completed';
+
+const ARTIFACT_ICON: Record<
+  OnboardingStep['artifacts'][number]['kind'],
+  React.ComponentType<{ className?: string }>
+> = {
+  architecture: Network,
+  timeline: History,
+  ask: MessageSquareCode,
+  impact: Activity,
+  decisions: Scale,
+};
 
 function sanitizeCompletedIds(raw: unknown, validStepIds: Set<string>): string[] {
   if (!Array.isArray(raw)) return [];
@@ -39,6 +54,7 @@ export function OnboardingView() {
   const [steps, setSteps] = useState<OnboardingStep[]>([]);
   const [modules, setModules] = useState<ModuleRecord[]>([]);
   const [completedIds, setCompletedIds] = useState<string[]>([]);
+  const [mapFilter, setMapFilter] = useState<'all' | 'attention' | 'unowned'>('all');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [prevDemoResetVersion, setPrevDemoResetVersion] = useState(demoResetVersion);
@@ -177,6 +193,16 @@ export function OnboardingView() {
       : 0;
   const allCompleted = steps.length > 0 && completedCount === steps.length;
 
+  const filteredMapModules = useMemo(() => {
+    if (mapFilter === 'attention') {
+      return modules.filter((m) => m.health !== 'healthy');
+    }
+    if (mapFilter === 'unowned') {
+      return modules.filter((m) => !m.owner);
+    }
+    return modules;
+  }, [mapFilter, modules]);
+
   const groupedModules = useMemo(() => {
     const groups: Record<string, ModuleRecord[]> = {
       api: [],
@@ -186,12 +212,12 @@ export function OnboardingView() {
       packages: [],
       tests: [],
     };
-    for (const m of modules) {
+    for (const m of filteredMapModules) {
       if (!groups[m.layer]) groups[m.layer] = [];
       groups[m.layer].push(m);
     }
     return Object.entries(groups).filter(([, items]) => items.length > 0);
-  }, [modules]);
+  }, [filteredMapModules]);
 
   if (loading) {
     return (
@@ -382,23 +408,26 @@ export function OnboardingView() {
                     <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
                       Linked Artifacts
                     </span>
-                    {step.artifacts.map((art) => (
-                      <Link
-                        key={art.label}
-                        href={art.href}
-                        className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-[#0b0f16] p-2.5 transition-colors hover:border-cyan-500/40"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-cyan-200">
-                            {art.label}
+                    {step.artifacts.map((art) => {
+                      const ArtIcon = ARTIFACT_ICON[art.kind] ?? Network;
+                      return (
+                        <Link
+                          key={art.label}
+                          href={art.href}
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-[#0b0f16] p-2.5 transition-colors hover:border-cyan-500/40"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-cyan-200">
+                              {art.label}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-400">
+                              {art.detail}
+                            </div>
                           </div>
-                          <div className="truncate text-[11px] text-slate-400">
-                            {art.detail}
-                          </div>
-                        </div>
-                        <Compass className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                      </Link>
-                    ))}
+                          <ArtIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                        </Link>
+                      );
+                    })}
                   </div>
 
                   <button
@@ -437,15 +466,51 @@ export function OnboardingView() {
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-cyan-400" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-slate-100">
-              Current Module Map ({modules.length} modules)
+              Current Module Map ({filteredMapModules.length} of {modules.length} modules)
             </h2>
           </div>
-          <Link
-            href="/architecture"
-            className="text-xs font-medium text-cyan-400 hover:underline"
-          >
-            Open interactive graph →
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="flex items-center gap-1"
+              role="group"
+              aria-label="Filter module map"
+            >
+              {(
+                [
+                  { id: 'all', label: `All (${modules.length})` },
+                  {
+                    id: 'attention',
+                    label: `Flagged (${modules.filter((m) => m.health !== 'healthy').length})`,
+                  },
+                  {
+                    id: 'unowned',
+                    label: `Unowned (${modules.filter((m) => !m.owner).length})`,
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={mapFilter === opt.id}
+                  onClick={() => setMapFilter(opt.id)}
+                  className={cn(
+                    'rounded border px-2 py-1 font-mono text-[10px] transition-colors',
+                    mapFilter === opt.id
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-800 bg-[#0b0f16] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <Link
+              href="/architecture"
+              className="text-xs font-medium text-cyan-400 hover:underline"
+            >
+              Open interactive graph →
+            </Link>
+          </div>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -466,8 +531,13 @@ export function OnboardingView() {
                       href={`/architecture?module=${encodeURIComponent(m.id)}`}
                       className="flex items-center justify-between gap-2 rounded border border-slate-800/70 bg-[#10151f] px-2 py-1 text-[11px] hover:border-cyan-500/40"
                     >
-                      <span className="truncate font-mono text-slate-200">
+                      <span className="min-w-0 truncate font-mono text-slate-200">
                         {m.name}
+                        {!m.owner && (
+                          <span className="ml-1.5 text-[10px] text-rose-300">
+                            (unowned)
+                          </span>
+                        )}
                       </span>
                       <HealthBadge status={m.health} />
                     </Link>
