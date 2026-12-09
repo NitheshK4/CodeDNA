@@ -73,6 +73,28 @@ export const IMPACT_TARGETS: ImpactTarget[] = [
     description:
       'Base domain error class serialized by global Fastify error middleware across API routes.',
   },
+  {
+    id: 'checkoutSubmit',
+    symbolName: 'CheckoutOrchestrator.submit()',
+    displayLabel: 'CheckoutOrchestrator.submit() — modules/checkout/orchestrator.ts',
+    filePath: 'modules/checkout/orchestrator.ts',
+    lineRange: 'L45-L162',
+    moduleId: 'modules/checkout',
+    kind: 'method',
+    description:
+      'Coordinates Redis checkout session hydration, cart locking, Python fraud scoring, order persistence, and Stripe capture.',
+  },
+  {
+    id: 'scoreCheckoutRisk',
+    symbolName: 'score_checkout_risk()',
+    displayLabel: 'score_checkout_risk() — modules/fraud/scorer.py',
+    filePath: 'modules/fraud/scorer.py',
+    lineRange: 'L28-L96',
+    moduleId: 'modules/fraud',
+    kind: 'function',
+    description:
+      'Unowned Python fraud scoring gate enforcing the 450ms checkout timeout and 0.82 risk threshold prior to Stripe capture.',
+  },
 ];
 
 interface TargetDependencySpec {
@@ -934,6 +956,296 @@ const TARGET_DEPENDENCY_SPECS: Record<string, TargetDependencySpec> = {
           priority: 'P1',
           title: 'Check serialization.test.ts for PII/stack-trace redaction',
           detail: 'Ensure internal causes are never leaked to API clients.',
+        },
+      ],
+    },
+  },
+  checkoutSubmit: {
+    baseScoreByChange: { delete: 96, change_signature: 89, rename: 76, modify_behavior: 84 },
+    direct: [
+      {
+        id: 'imp-co-api-route',
+        name: 'apps/api/routes/checkout.routes.ts (POST /checkout)',
+        moduleId: 'apps/api',
+        filePath: 'apps/api/routes/checkout.routes.ts',
+        lineRange: 'L19',
+        severity: 'critical',
+        category: 'module',
+        whyAffected:
+          'Directly awaits CheckoutOrchestrator.submit() after JWT authentication and request validation.',
+        tracePath: ['CheckoutOrchestrator.submit()', 'apps/api/routes/checkout.routes.ts'],
+        evidenceType: 'documented',
+      },
+      {
+        id: 'imp-co-guest-conv',
+        name: 'modules/checkout/guest-upgrade.ts',
+        moduleId: 'modules/checkout',
+        filePath: 'modules/checkout/guest-upgrade.ts',
+        lineRange: 'L22',
+        severity: 'high',
+        category: 'module',
+        whyAffected:
+          'Invoked conditionally by submit() when guest shoppers opt into creating a registered account.',
+        tracePath: ['CheckoutOrchestrator.submit()', 'modules/checkout/guest-upgrade.ts'],
+        evidenceType: 'inferred',
+      },
+    ],
+    transitive: [
+      {
+        id: 'imp-co-orders-create',
+        name: 'modules/orders/order-service.ts (createOrder)',
+        moduleId: 'modules/orders',
+        filePath: 'modules/orders/order-service.ts',
+        lineRange: 'L29',
+        severity: 'critical',
+        category: 'module',
+        whyAffected:
+          'Receives CheckoutCommand line items and reserves inventory within PostgresPool.transaction().',
+        tracePath: [
+          'CheckoutOrchestrator.submit()',
+          'apps/api/routes/checkout.routes.ts',
+          'modules/orders/order-service.ts',
+        ],
+        evidenceType: 'documented',
+      },
+      {
+        id: 'imp-co-stripe-cap',
+        name: 'modules/payments/stripe-adapter.ts (charge)',
+        moduleId: 'modules/payments',
+        filePath: 'modules/payments/stripe-adapter.ts',
+        lineRange: 'L40',
+        severity: 'critical',
+        category: 'module',
+        whyAffected:
+          'Executes Stripe PaymentIntent capture once fraud scoring and order creation succeed.',
+        tracePath: [
+          'CheckoutOrchestrator.submit()',
+          'modules/orders/order-service.ts',
+          'modules/payments/stripe-adapter.ts',
+        ],
+        evidenceType: 'documented',
+      },
+    ],
+    apis: [
+      {
+        id: 'api-checkout-submit',
+        name: 'POST /api/v1/checkout',
+        moduleId: 'apps/api',
+        filePath: 'apps/api/routes/checkout.routes.ts',
+        lineRange: 'L19-L44',
+        severity: 'critical',
+        category: 'api',
+        whyAffected: 'Primary revenue-generating checkout endpoint backs directly onto submit().',
+        tracePath: ['CheckoutOrchestrator.submit()', 'apps/api/routes/checkout.routes.ts', 'POST /api/v1/checkout'],
+        evidenceType: 'documented',
+      },
+    ],
+    databases: [
+      {
+        id: 'db-checkout-orders-ledger',
+        name: 'PostgreSQL tables: checkout_audits, orders, payment_ledger',
+        moduleId: 'infrastructure/database',
+        filePath: 'scripts/migrations/004_orders.sql',
+        severity: 'critical',
+        category: 'database',
+        whyAffected: 'Committed orders and payment ledger entries are orchestrated by submit().',
+        tracePath: ['CheckoutOrchestrator.submit()', 'modules/orders/order-service.ts', 'orders / payment_ledger'],
+        evidenceType: 'documented',
+      },
+    ],
+    tests: [
+      {
+        id: 'test-co-flow-suite',
+        name: 'tests/integration/checkout-flow.spec.ts',
+        moduleId: 'tests',
+        filePath: 'tests/integration/checkout-flow.spec.ts',
+        severity: 'critical',
+        category: 'test',
+        whyAffected: 'Exercises full POST /api/v1/checkout path from Redis hydration through Stripe capture.',
+        tracePath: ['CheckoutOrchestrator.submit()', 'apps/api/routes/checkout.routes.ts', 'tests/integration/checkout-flow.spec.ts'],
+        evidenceType: 'documented',
+      },
+      {
+        id: 'test-co-burst-load',
+        name: 'tests/load/checkout_burst.py',
+        moduleId: 'tests',
+        filePath: 'tests/load/checkout_burst.py',
+        severity: 'high',
+        category: 'test',
+        whyAffected: 'Benchmarks 2,000 req/s checkout burst latency and Redis/Postgres isolation (ADR-001).',
+        tracePath: ['CheckoutOrchestrator.submit()', 'POST /api/v1/checkout', 'tests/load/checkout_burst.py'],
+        evidenceType: 'inferred',
+      },
+    ],
+    recommendationsByChange: {
+      delete: [
+        {
+          priority: 'P0',
+          title: 'Do not remove without replacing POST /api/v1/checkout handler',
+          detail: 'Deleting submit() disables all customer checkout submissions and guest conversions.',
+        },
+        {
+          priority: 'P1',
+          title: 'Preserve ADR-001 Redis session lock semantics',
+          detail: 'Replacement orchestrators must keep ephemeral drafts in Redis rather than PostgreSQL.',
+        },
+      ],
+      rename: [
+        {
+          priority: 'P1',
+          title: 'Update checkout.routes.ts and integration tests atomically',
+          detail: 'Coordinate symbol rename across apps/api and tests/integration/checkout-flow.spec.ts.',
+        },
+      ],
+      change_signature: [
+        {
+          priority: 'P0',
+          title: 'Preserve idempotencyKey in CheckoutCommand',
+          detail: 'StripeGatewayAdapter.charge() and payment_ledger deduplication require the caller idempotency key.',
+        },
+      ],
+      modify_behavior: [
+        {
+          priority: 'P0',
+          title: 'Keep external fraud/Stripe calls outside inventory DB transaction',
+          detail: 'ADR-005 forbids holding inventory_levels FOR UPDATE locks across network calls.',
+        },
+      ],
+    },
+  },
+  scoreCheckoutRisk: {
+    baseScoreByChange: { delete: 87, change_signature: 81, rename: 68, modify_behavior: 83 },
+    direct: [
+      {
+        id: 'imp-fraud-orch',
+        name: 'modules/checkout/orchestrator.ts (pre-capture gate)',
+        moduleId: 'modules/checkout',
+        filePath: 'modules/checkout/orchestrator.ts',
+        lineRange: 'L88',
+        severity: 'critical',
+        category: 'module',
+        whyAffected:
+          'Calls score_checkout_risk() with a hardcoded 450ms timeout and >= 0.82 decline threshold (commit f31c88d).',
+        tracePath: ['score_checkout_risk()', 'modules/checkout/orchestrator.ts'],
+        evidenceType: 'documented',
+      },
+      {
+        id: 'imp-fraud-features',
+        name: 'analytics/feature-store (build_tx_features)',
+        moduleId: 'analytics/feature-store',
+        filePath: 'analytics/feature-store/features.py',
+        lineRange: 'L15',
+        severity: 'high',
+        category: 'module',
+        whyAffected:
+          'Supplies velocity and card-BIN features consumed synchronously by score_checkout_risk().',
+        tracePath: ['score_checkout_risk()', 'analytics/feature-store'],
+        evidenceType: 'inferred',
+      },
+    ],
+    transitive: [
+      {
+        id: 'imp-fraud-stripe',
+        name: 'modules/payments/stripe-adapter.ts (capture gate)',
+        moduleId: 'modules/payments',
+        filePath: 'modules/payments/stripe-adapter.ts',
+        lineRange: 'L40',
+        severity: 'high',
+        category: 'module',
+        whyAffected:
+          'Payment capture is blocked whenever score_checkout_risk() returns >= 0.82.',
+        tracePath: [
+          'score_checkout_risk()',
+          'modules/checkout/orchestrator.ts',
+          'modules/payments/stripe-adapter.ts',
+        ],
+        evidenceType: 'documented',
+      },
+    ],
+    apis: [
+      {
+        id: 'api-fraud-checkout',
+        name: 'POST /api/v1/checkout',
+        moduleId: 'apps/api',
+        filePath: 'apps/api/routes/checkout.routes.ts',
+        severity: 'high',
+        category: 'api',
+        whyAffected:
+          'Checkout latency and decline rates depend directly on the 450ms timeout and 0.82 threshold.',
+        tracePath: ['score_checkout_risk()', 'modules/checkout/orchestrator.ts', 'POST /api/v1/checkout'],
+        evidenceType: 'documented',
+      },
+    ],
+    databases: [
+      {
+        id: 'db-fraud-signals',
+        name: 'PostgreSQL tables: fraud_signals, risk_decisions',
+        moduleId: 'infrastructure/database',
+        filePath: 'scripts/migrations/010_fraud_signals.sql',
+        severity: 'high',
+        category: 'database',
+        whyAffected:
+          'Records score_checkout_risk() feature snapshots and challenge/decline decisions (commit f31c88d).',
+        tracePath: ['score_checkout_risk()', 'modules/checkout/orchestrator.ts', 'risk_decisions'],
+        evidenceType: 'documented',
+      },
+    ],
+    tests: [
+      {
+        id: 'test-fraud-unit',
+        name: 'tests/unit/fraud/test_scoring.py',
+        moduleId: 'tests',
+        filePath: 'tests/unit/fraud/test_scoring.py',
+        severity: 'critical',
+        category: 'test',
+        whyAffected: 'Unit-tests velocity rule weights and 0.82 threshold boundary cases.',
+        tracePath: ['score_checkout_risk()', 'tests/unit/fraud/test_scoring.py'],
+        evidenceType: 'documented',
+      },
+      {
+        id: 'test-fraud-co',
+        name: 'tests/integration/checkout-flow.spec.ts',
+        moduleId: 'tests',
+        filePath: 'tests/integration/checkout-flow.spec.ts',
+        severity: 'high',
+        category: 'test',
+        whyAffected: 'Exercises high-risk checkout challenge/decline flow integrated in f31c88d.',
+        tracePath: ['score_checkout_risk()', 'modules/checkout/orchestrator.ts', 'tests/integration/checkout-flow.spec.ts'],
+        evidenceType: 'documented',
+      },
+    ],
+    recommendationsByChange: {
+      delete: [
+        {
+          priority: 'P0',
+          title: 'Assign module owner before altering modules/fraud',
+          detail: 'modules/fraud currently has 0 CODEOWNERS; establish ownership and ADR coverage for the 0.82 threshold first.',
+        },
+        {
+          priority: 'P1',
+          title: 'Remove pre-capture fraud check in CheckoutOrchestrator.ts',
+          detail: 'Deleting score_checkout_risk() requires updating orchestrator.ts (L88) and risk_decisions logging.',
+        },
+      ],
+      rename: [
+        {
+          priority: 'P1',
+          title: 'Coordinate Python/TypeScript IPC contract rename',
+          detail: 'Update orchestrator.ts caller and tests/unit/fraud/test_scoring.py together.',
+        },
+      ],
+      change_signature: [
+        {
+          priority: 'P0',
+          title: 'Document TypeScript ↔ Python IPC schema (undocumented gap)',
+          detail: 'No formal ADR defines IPC contract standards between modules/checkout and modules/fraud.',
+        },
+      ],
+      modify_behavior: [
+        {
+          priority: 'P0',
+          title: 'Verify fail-open timeout (450ms) and false-positive SLA',
+          detail: 'Threshold changes directly impact conversion and chargeback exposure; formalize an ADR with Payments & Risk.',
         },
       ],
     },

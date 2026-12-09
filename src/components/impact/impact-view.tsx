@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -165,6 +165,29 @@ export function ImpactView() {
 
   const currentTarget =
     IMPACT_TARGETS.find((t) => t.id === targetId) ?? IMPACT_TARGETS[0];
+
+  const selectedEdgeRelations = useMemo(() => {
+    const empty = {
+      connectedIds: new Set<string>(),
+      relationByNodeId: new Map<string, string>(),
+    };
+    if (!result || !selectedComponent) return empty;
+
+    const connectedIds = new Set<string>([selectedComponent.id]);
+    const relationByNodeId = new Map<string, string>();
+
+    for (const edge of result.layeredGraph.edges) {
+      if (edge.target === selectedComponent.id) {
+        connectedIds.add(edge.source);
+        relationByNodeId.set(edge.source, `→ ${edge.label}`);
+      }
+      if (edge.source === selectedComponent.id) {
+        connectedIds.add(edge.target);
+        relationByNodeId.set(edge.target, `← ${edge.label}`);
+      }
+    }
+    return { connectedIds, relationByNodeId };
+  }, [result, selectedComponent]);
 
   const handleDownloadJson = () => {
     if (!result || isAnalyzing || isStaleResult) return;
@@ -426,7 +449,8 @@ export function ImpactView() {
                 </p>
               </div>
               <span className="font-mono text-[11px] text-slate-400">
-                Click any component below to trace path
+                {result.layeredGraph.edges.length} propagation edge
+                {result.layeredGraph.edges.length === 1 ? '' : 's'} · Click any component to trace
               </span>
             </div>
 
@@ -457,13 +481,24 @@ export function ImpactView() {
                             (c) => c.id === node.id
                           );
                           const isSelected = selectedComponent?.id === node.id;
+                          const isEdgeConnected =
+                            Boolean(selectedComponent) &&
+                            selectedEdgeRelations.connectedIds.has(node.id);
+                          const edgeTag = selectedEdgeRelations.relationByNodeId.get(
+                            node.id
+                          );
+                          const isDimmed =
+                            Boolean(selectedComponent) && !isEdgeConnected;
+
                           if (!matchingComp) {
                             return (
                               <div
                                 key={node.id}
                                 className={cn(
-                                  'w-full rounded-md border p-2.5 text-left',
-                                  col.accent
+                                  'w-full rounded-md border p-2.5 text-left transition-opacity',
+                                  col.accent,
+                                  isEdgeConnected && 'ring-1 ring-cyan-400/55',
+                                  isDimmed && 'opacity-55'
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-1.5">
@@ -472,8 +507,13 @@ export function ImpactView() {
                                   </span>
                                   <SeverityBadge severity={node.severity} />
                                 </div>
-                                <div className="mt-1 truncate font-mono text-[10px] text-slate-300">
-                                  {node.sublabel} · origin
+                                <div className="mt-1 flex items-center justify-between gap-1.5 font-mono text-[10px] text-slate-300">
+                                  <span className="truncate">{node.sublabel} · origin</span>
+                                  {edgeTag && (
+                                    <span className="shrink-0 rounded bg-cyan-500/20 px-1 py-0.5 text-[9px] text-cyan-200">
+                                      {edgeTag}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -485,9 +525,15 @@ export function ImpactView() {
                               aria-pressed={isSelected}
                               onClick={() => setSelectedComponent(matchingComp)}
                               className={cn(
-                                'w-full rounded-md border p-2.5 text-left transition-colors',
+                                'w-full rounded-md border p-2.5 text-left transition-all',
                                 col.accent,
-                                isSelected && 'ring-2 ring-cyan-400'
+                                isSelected
+                                  ? 'ring-2 ring-cyan-400'
+                                  : isEdgeConnected
+                                    ? 'ring-1 ring-cyan-400/55'
+                                    : isDimmed
+                                      ? 'opacity-55 hover:opacity-90'
+                                      : null
                               )}
                             >
                               <div className="flex items-center justify-between gap-1.5">
@@ -496,8 +542,13 @@ export function ImpactView() {
                                 </span>
                                 <SeverityBadge severity={node.severity} />
                               </div>
-                              <div className="mt-1 truncate font-mono text-[10px] text-slate-400">
-                                {node.sublabel}
+                              <div className="mt-1 flex items-center justify-between gap-1.5 font-mono text-[10px] text-slate-400">
+                                <span className="truncate">{node.sublabel}</span>
+                                {edgeTag && (
+                                  <span className="shrink-0 rounded bg-cyan-500/20 px-1 py-0.5 text-[9px] text-cyan-200">
+                                    {edgeTag}
+                                  </span>
+                                )}
                               </div>
                             </button>
                           );
@@ -659,7 +710,9 @@ export function ImpactView() {
                               'rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
                               rec.priority === 'P0'
                                 ? 'bg-rose-500/15 text-rose-300'
-                                : 'bg-amber-500/15 text-amber-300'
+                                : rec.priority === 'P1'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-indigo-500/15 text-indigo-300'
                             )}
                           >
                             {rec.priority}
