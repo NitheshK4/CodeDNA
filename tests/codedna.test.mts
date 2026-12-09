@@ -15,8 +15,12 @@ import {
 import {
   draftAdrFromUndocumented,
   formatAskBriefingMarkdown,
+  formatCommitMarkdown,
   formatDecisionMarkdown,
   formatImpactReportMarkdown,
+  formatTimelineDiffMarkdown,
+  sanitizeDownloadFilename,
+  sanitizeMarkdownLine,
   triggerTextDownload,
 } from '@/lib/services/report-export';
 import type { GraphEdge, ModuleRecord } from '@/lib/types/codedna';
@@ -135,14 +139,45 @@ test('codeDnaService.askCodebase returns grounded presets, ADR lookups, and hone
   assert.equal(unknownAnswer.confidence, 'Low');
   assert.equal(unknownAnswer.evidence.length, 0);
   assert.equal(unknownAnswer.assertions[0]?.evidenceType, 'not_found');
+
+  const emptyAnswer = await codeDnaService.askCodebase('   ', { simulateDelay: false });
+  assert.equal(emptyAnswer.confidence, 'Low');
+  assert.equal(emptyAnswer.assertions[0]?.evidenceType, 'not_found');
+
+  const watchlistAnswer = await codeDnaService.askCodebase(
+    'Which modules are unowned on the watchlist?',
+    { simulateDelay: false }
+  );
+  assert.ok(watchlistAnswer.evidence.some((e) => e.id === 'ev-watch-unowned-fraud'));
+  assert.ok(watchlistAnswer.affectedComponents.some((c) => c.moduleId === 'modules/fraud'));
+  assert.equal(
+    watchlistAnswer.evidence.some((e) => e.id === 'ev-adr-001'),
+    false
+  );
+
+  const symbolAnswer = await codeDnaService.askCodebase(
+    'What happens if I delete verifyAccessToken()?',
+    { simulateDelay: false }
+  );
+  assert.ok(symbolAnswer.evidence.some((e) => e.id === 'ev-adr-003'));
+  assert.ok(
+    symbolAnswer.evidence.some((e) => e.href === '/impact?target=verifyAccessToken')
+  );
 });
 
 test('codeDnaService.getRepositoryOverview adapts recentCommits snapshot by branch', async () => {
   const mainOverview = await codeDnaService.getRepositoryOverview('main');
+  const releaseOverview = await codeDnaService.getRepositoryOverview('release/v2.4');
   const archiveOverview = await codeDnaService.getRepositoryOverview('archive/v1.6-sessions');
 
   assert.equal(mainOverview.repository.defaultBranch, 'main');
   assert.equal(mainOverview.recentCommits[0]?.shortSha, 'f31c88d');
+  assert.equal(mainOverview.branchCommitCount, 8);
+  assert.equal(mainOverview.branchMilestoneCount, 3);
+  assert.equal(releaseOverview.branchCommitCount, 7);
+  assert.equal(releaseOverview.branchMilestoneCount, 3);
+  assert.equal(archiveOverview.branchCommitCount, 1);
+  assert.equal(archiveOverview.branchMilestoneCount, 1);
   assert.ok(archiveOverview.recentCommits.every((c) => c.date <= '2025-04-12'));
   assert.notEqual(
     mainOverview.recentCommits[0]?.shortSha,
@@ -160,6 +195,12 @@ test('codeDnaService.getGlobalSearchIndex indexes routes, modules, symbols, ADRs
   const validateHit = index.find((hit) => hit.title.includes('validateUser'));
   assert.ok(validateHit);
   assert.match(validateHit.href, /^\/impact\?/);
+  const checkoutSubmitHit = index.find((hit) => hit.title.includes('CheckoutOrchestrator.submit'));
+  assert.ok(checkoutSubmitHit);
+  assert.equal(checkoutSubmitHit.href, '/impact?target=checkoutSubmit');
+  const fraudRiskHit = index.find((hit) => hit.title.includes('score_checkout_risk'));
+  assert.ok(fraudRiskHit);
+  assert.equal(fraudRiskHit.href, '/impact?target=scoreCheckoutRisk');
   for (const hit of index) {
     assert.ok(hit.title.trim().length > 0);
     assert.ok(hit.href.startsWith('/'));
@@ -276,10 +317,41 @@ test('formatAskBriefingMarkdown sanitizes headings, emits empty fallbacks, and t
   assert.equal(triggerTextDownload('test.md', '# safe SSR test'), false);
 });
 
+test('timeline Markdown exporters and filename/line sanitizers handle edge cases', () => {
+  assert.equal(sanitizeMarkdownLine('  line1\n# heading\tline2  '), 'line1 # heading line2');
+  assert.equal(sanitizeDownloadFilename('../../evil/path/report?.md'), 'report_.md');
+  assert.equal(sanitizeDownloadFilename('...'), 'codedna-export.txt');
+
+  const commitMd = formatCommitMarkdown(SEED_COMMITS[0]);
+  assert.match(commitMd, new RegExp(`# Commit ${SEED_COMMITS[0].shortSha}:`));
+  assert.match(commitMd, /## Dependency Transitions/);
+
+  const diffMd = formatTimelineDiffMarkdown({
+    fromCommit: SEED_COMMITS[SEED_COMMITS.length - 1],
+    toCommit: SEED_COMMITS[0],
+    commitCount: SEED_COMMITS.length - 1,
+    addedModules: ['infrastructure/cache'],
+    removedModules: [],
+    changedModules: ['modules/checkout'],
+    addedEdges: SEED_COMMITS[0].diff.addedEdges,
+    removedEdges: [],
+  });
+  assert.match(diffMd, /# Architecture Diff:/);
+  assert.match(diffMd, /`infrastructure\/cache`/);
+});
+
 test('seeded dataset cross-references, commit ordering, and repository stats stay consistent', () => {
   assert.equal(DEMO_REPOSITORY.stats.modules, SEED_MODULES.length);
   assert.equal(DEMO_REPOSITORY.stats.databaseTables, 30);
   assert.equal(DEMO_REPOSITORY.branches[0]?.commitSha, SEED_COMMITS[0]?.shortSha);
+
+  const metrics = computeGraphMetrics(SEED_MODULES, SEED_GRAPH_EDGES);
+  for (const mod of SEED_MODULES) {
+    assert.ok(
+      metrics[mod.id] && metrics[mod.id].total > 0,
+      `Module ${mod.id} should have at least one dependency graph edge`
+    );
+  }
 
   for (let i = 1; i < SEED_COMMITS.length; i += 1) {
     assert.ok(

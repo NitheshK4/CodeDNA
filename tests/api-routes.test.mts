@@ -21,18 +21,25 @@ test('GET /api/health returns deterministic demo repository summary', async () =
   assert.ok(json.endpoints.includes('POST /api/ask'));
 });
 
-test('GET /api/graph filters by circular, language, and validates language input', async () => {
+test('GET /api/graph filters by circular, language, layer, health, flow, and validates inputs', async () => {
   const cycleRes = await graphGet(new Request('http://localhost/api/graph?circular=true'));
   assert.equal(cycleRes.status, 200);
+  assert.equal(cycleRes.headers.get('cache-control'), 'no-store');
   const cycleJson = (await cycleRes.json()) as {
     modules: { id: string }[];
     edges: { isCircular?: boolean }[];
+    counts: { cycles: number };
+    cycles: string[][];
+    metrics: Record<string, { total: number }>;
   };
   assert.deepEqual(
     cycleJson.modules.map((m) => m.id).sort(),
     ['modules/auth', 'modules/orders', 'modules/payments', 'modules/users']
   );
   assert.ok(cycleJson.edges.every((e) => e.isCircular));
+  assert.equal(cycleJson.counts.cycles, 2);
+  assert.equal(cycleJson.cycles.length, 2);
+  assert.ok(cycleJson.metrics['modules/orders']?.total >= 2);
 
   const ordersCycleRes = await graphGet(
     new Request('http://localhost/api/graph?circular=true&module=orders')
@@ -61,6 +68,35 @@ test('GET /api/graph filters by circular, language, and validates language input
 
   const badCircularRes = await graphGet(new Request('http://localhost/api/graph?circular=maybe'));
   assert.equal(badCircularRes.status, 400);
+
+  const layerRes = await graphGet(new Request('http://localhost/api/graph?layer=analytics'));
+  assert.equal(layerRes.status, 200);
+  const layerJson = (await layerRes.json()) as { modules: { layer: string }[] };
+  assert.ok(layerJson.modules.length >= 3);
+  assert.ok(layerJson.modules.every((m) => m.layer === 'analytics'));
+
+  const badLayerRes = await graphGet(new Request('http://localhost/api/graph?layer=kernel'));
+  assert.equal(badLayerRes.status, 400);
+
+  const healthRes = await graphGet(new Request('http://localhost/api/graph?health=at_risk'));
+  assert.equal(healthRes.status, 200);
+  const healthJson = (await healthRes.json()) as { modules: { health: string }[] };
+  assert.ok(healthJson.modules.length >= 2);
+  assert.ok(healthJson.modules.every((m) => m.health === 'at_risk'));
+
+  const badHealthRes = await graphGet(new Request('http://localhost/api/graph?health=critical'));
+  assert.equal(badHealthRes.status, 400);
+
+  const flowRes = await graphGet(new Request('http://localhost/api/graph?flow=checkout'));
+  assert.equal(flowRes.status, 200);
+  const flowJson = (await flowRes.json()) as {
+    edges: { inCheckoutFlow?: boolean }[];
+  };
+  assert.ok(flowJson.edges.length >= 5);
+  assert.ok(flowJson.edges.every((e) => e.inCheckoutFlow));
+
+  const badFlowRes = await graphGet(new Request('http://localhost/api/graph?flow=refund'));
+  assert.equal(badFlowRes.status, 400);
 });
 
 test('POST /api/ask validates query input, JSON structure, and returns grounded AskResponse', async () => {
@@ -100,6 +136,15 @@ test('POST /api/ask validates query input, JSON structure, and returns grounded 
   );
   assert.equal(badRes.status, 400);
 
+  const ctrlCharRes = await askPost(
+    new Request('http://localhost/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'validateUser\u0000' }),
+    })
+  );
+  assert.equal(ctrlCharRes.status, 400);
+
   const okRes = await askPost(
     new Request('http://localhost/api/ask', {
       method: 'POST',
@@ -108,6 +153,7 @@ test('POST /api/ask validates query input, JSON structure, and returns grounded 
     })
   );
   assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get('cache-control'), 'no-store');
   const data = (await okRes.json()) as { confidence: string; evidence: unknown[] };
   assert.equal(data.confidence, 'High');
   assert.ok(data.evidence.length > 0);
@@ -149,7 +195,24 @@ test('POST /api/impact-analysis validates inputs and computes blast radius', asy
     })
   );
   assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get('cache-control'), 'no-store');
   const data = (await okRes.json()) as { riskScore: number; target: { id: string } };
   assert.equal(data.target.id, 'validateUser');
   assert.ok(data.riskScore > 0);
+
+  const fraudRes = await impactPost(
+    new Request('http://localhost/api/impact-analysis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetId: 'scoreCheckoutRisk', changeType: 'modify_behavior' }),
+    })
+  );
+  assert.equal(fraudRes.status, 200);
+  const fraudData = (await fraudRes.json()) as {
+    target: { id: string; moduleId: string };
+    recommendations: { title: string }[];
+  };
+  assert.equal(fraudData.target.id, 'scoreCheckoutRisk');
+  assert.equal(fraudData.target.moduleId, 'modules/fraud');
+  assert.ok(fraudData.recommendations.length > 0);
 });
