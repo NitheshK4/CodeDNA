@@ -48,13 +48,8 @@ export function DecisionsView() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const mountedRef = useRef(false);
-  const rawDecisionParam = (
-    searchParams.get('decision') ??
-    searchParams.get('adr') ??
-    'adr-001'
-  )
-    .trim()
-    .toLowerCase();
+  const rawQueryParam = searchParams.get('decision') ?? searchParams.get('adr');
+  const rawDecisionParam = (rawQueryParam ?? 'adr-001').trim().toLowerCase();
 
   useEffect(() => {
     mountedRef.current = true;
@@ -106,9 +101,8 @@ export function DecisionsView() {
     };
   }, []);
 
-  useEffect(() => {
-    if (loading || loadError || typeof window === 'undefined') return;
-    if (window.location.hash !== '#undocumented') return;
+  const scrollToUndocumented = useCallback(() => {
+    if (typeof window === 'undefined') return;
     const section = document.getElementById('undocumented');
     if (!section) return;
     const prefersReducedMotion = window.matchMedia(
@@ -118,7 +112,21 @@ export function DecisionsView() {
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
       block: 'start',
     });
-  }, [loading, loadError]);
+  }, []);
+
+  useEffect(() => {
+    if (loading || loadError || typeof window === 'undefined') return;
+    if (window.location.hash === '#undocumented') {
+      scrollToUndocumented();
+    }
+    const onHashChange = () => {
+      if (window.location.hash === '#undocumented') {
+        scrollToUndocumented();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [loading, loadError, scrollToUndocumented, searchParams]);
 
   const filteredDecisions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -156,6 +164,13 @@ export function DecisionsView() {
     );
   }, [filteredDecisions, rawDecisionParam]);
 
+  const hasValidDecisionParam =
+    !rawQueryParam ||
+    decisions.some(
+      (d) =>
+        d.id.toLowerCase() === rawDecisionParam ||
+        d.code.toLowerCase() === rawDecisionParam
+    );
   const maxAdrNumber = useMemo(() => {
     return decisions.reduce((max, d) => {
       const match = /^ADR-(\d+)$/i.exec(d.code);
@@ -231,7 +246,27 @@ export function DecisionsView() {
             Formal Architecture Decision Records (ADRs) separated clearly from code-inferred undocumented conventions.
           </p>
         </div>
+        {undocumented.length > 0 && (
+          <button
+            type="button"
+            onClick={scrollToUndocumented}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 font-mono text-xs text-indigo-200 hover:bg-indigo-500/20 sm:self-auto"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+            Undocumented conventions ({undocumented.length})
+          </button>
+        )}
       </div>
+
+      {!hasValidDecisionParam && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+        >
+          ADR <span className="font-mono font-semibold">{rawQueryParam}</span> was not found in the documented records; showing{' '}
+          <span className="font-mono font-semibold">{selectedDecision?.code ?? 'ADR-001'}</span>.
+        </div>
+      )}
 
       {/* Search & Status Filters */}
       <SurfaceCard className="p-3.5">
@@ -608,9 +643,22 @@ export function DecisionsView() {
                     </div>
 
                     <div className="mt-3 space-y-2.5 border-t border-slate-800 pt-2.5">
+                      {item.relatedFiles.length > 0 && (
+                        <ul className="space-y-1">
+                          {item.relatedFiles.map((file) => (
+                            <li
+                              key={file}
+                              className="flex items-center gap-1.5 font-mono text-[10px] text-slate-400"
+                            >
+                              <FileCode2 className="h-3 w-3 shrink-0 text-indigo-400/80" aria-hidden="true" />
+                              <span className="truncate">{file}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap gap-1.5">
-                          {item.affectedModules.slice(0, 3).map((mod) => (
+                          {item.affectedModules.map((mod) => (
                             <Link
                               key={mod}
                               href={`/architecture?module=${encodeURIComponent(mod)}`}
@@ -625,7 +673,7 @@ export function DecisionsView() {
                           aria-expanded={draftOpen}
                           aria-controls={draftPanelId}
                           onClick={() => setOpenDraftId(draftOpen ? null : item.id)}
-                          className="inline-flex min-h-6 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/20"
+                          className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] text-indigo-200 hover:bg-indigo-500/20"
                         >
                           <FileText className="h-3 w-3" aria-hidden="true" />
                           {draftOpen ? 'Hide draft' : 'Draft ADR'}
