@@ -49,6 +49,9 @@ const STOPWORDS = new Set([
   'both',
   'but',
   'can',
+  'codebase',
+  'commit',
+  'commits',
   'could',
   'did',
   'does',
@@ -56,9 +59,13 @@ const STOPWORDS = new Set([
   'done',
   'each',
   'explain',
+  'file',
+  'files',
   'find',
   'for',
   'from',
+  'function',
+  'functions',
   'get',
   'give',
   'had',
@@ -78,6 +85,8 @@ const STOPWORDS = new Set([
   'list',
   'many',
   'may',
+  'module',
+  'modules',
   'more',
   'most',
   'much',
@@ -90,9 +99,13 @@ const STOPWORDS = new Set([
   'our',
   'out',
   'over',
+  'repo',
+  'repository',
   'show',
   'some',
   'such',
+  'symbol',
+  'symbols',
   'tell',
   'than',
   'that',
@@ -189,6 +202,15 @@ function cloneAskResponse(res: AskResponse, queryOverride?: string): AskResponse
   };
 }
 
+function resolveImpactTargetForSymbol(symbolName: string, symbolId?: string) {
+  const normalized = symbolName.replace(/\(\)$/, '').toLowerCase();
+  return IMPACT_TARGETS.find(
+    (t) =>
+      (symbolId && symbolId === `sym-${t.id}`) ||
+      t.symbolName.replace(/\(\)$/, '').toLowerCase() === normalized
+  );
+}
+
 function getSortedCommits(): CommitRecord[] {
   return [...SEED_COMMITS]
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -234,6 +256,8 @@ export const codeDnaService = {
     modules: ModuleRecord[];
     edges: GraphEdge[];
     recentCommits: CommitRecord[];
+    branchCommitCount: number;
+    branchMilestoneCount: number;
     watchlist: WatchlistItem[];
   }> {
     // TODO(api): replace with GET /repositories/:id/overview
@@ -270,6 +294,8 @@ export const codeDnaService = {
       })),
       edges: SEED_GRAPH_EDGES.map((e) => ({ ...e })),
       recentCommits: branchCommits.slice(0, 5),
+      branchCommitCount: branchCommits.length,
+      branchMilestoneCount: branchCommits.filter((c) => c.isMilestone).length,
       watchlist: SEED_WATCHLIST.map((w) => ({ ...w })),
     };
   },
@@ -376,6 +402,34 @@ export const codeDnaService = {
     const trimmed = rawQuery.trim();
     const q = trimmed.toLowerCase();
 
+    if (!trimmed) {
+      askCounter += 1;
+      return {
+        id: `ask-empty-${askCounter}`,
+        query: '',
+        createdAt: new Date().toISOString(),
+        conclusion:
+          'Enter an architecture question about acme/commerce-api to search modules, symbols, commits, and ADRs.',
+        confidence: 'Low',
+        confidenceNote: 'No query terms were provided.',
+        assertions: [
+          {
+            statement: 'Provide a module, symbol, commit SHA, or ADR topic to inspect grounded evidence.',
+            evidenceType: 'not_found',
+          },
+        ],
+        reasoningSteps: ['Skipped retrieval because the query string was empty.'],
+        affectedComponents: [],
+        evidence: [],
+        retrievalTrace: [
+          { method: 'Keyword', used: false, hits: 0, latencyMs: 0, summary: 'Empty query string.' },
+          { method: 'Graph', used: false, hits: 0, latencyMs: 0, summary: 'Empty query string.' },
+          { method: 'Git history', used: false, hits: 0, latencyMs: 0, summary: 'Empty query string.' },
+          { method: 'Vector', used: false, hits: 0, latencyMs: 0, summary: 'Live vector index disabled in local demo mode.' },
+        ],
+      };
+    }
+
     if (
       (q.includes('validateuser') && !q.includes('adr') && !q.includes('not delete')) ||
       (q.includes('delete') && q.includes('validate'))
@@ -457,14 +511,14 @@ export const codeDnaService = {
     const matchedModules = rankAndFilter(
       SEED_MODULES,
       (m) =>
-        `${m.id} ${m.name} ${m.language} ${m.owner ?? ''} ${m.description} ${m.publicApis.join(' ')} ${m.databaseTables.join(' ')}`,
+        `${m.id} ${m.name} ${m.language} ${m.owner ?? 'unowned'} ${m.team} ${m.description} ${m.riskReason ?? ''} ${m.publicApis.join(' ')} ${m.databaseTables.join(' ')} ${m.testSuites.join(' ')}`,
       (m) => [m.id, m.name, ...m.publicApis, ...m.databaseTables],
       4
     );
 
     const matchedFiles = rankAndFilter(
       SEED_FILES,
-      (f) => `${f.path} ${f.moduleId} ${f.summary} ${f.owner ?? ''} ${f.lastModifiedCommit}`,
+      (f) => `${f.path} ${f.moduleId} ${f.summary} ${f.owner ?? 'unowned'} ${f.lastModifiedCommit}`,
       (f) => [f.path, f.lastModifiedCommit],
       3
     );
@@ -487,7 +541,7 @@ export const codeDnaService = {
     const matchedDecisions = rankAndFilter(
       SEED_DECISIONS,
       (d) =>
-        `${d.id} ${d.code} ${d.title} ${d.owner} ${d.context} ${d.documentedRationale} ${d.relatedModules.join(' ')} ${d.relatedFiles.join(' ')}`,
+        `${d.id} ${d.code} ${d.title} ${d.owner} ${d.context} ${d.documentedRationale} ${d.consequences.join(' ')} ${d.alternativesConsidered.map((a) => `${a.option} ${a.pros} ${a.cons} ${a.rejectedReason}`).join(' ')} ${d.relatedModules.join(' ')} ${d.relatedFiles.join(' ')}`,
       (d) => [d.id, d.code],
       2
     );
@@ -500,13 +554,21 @@ export const codeDnaService = {
       2
     );
 
+    const matchedWatchlist = rankAndFilter(
+      SEED_WATCHLIST,
+      (w) => `${w.id} ${w.title} ${w.category} ${w.moduleId} ${w.metric} ${w.summary} watchlist`,
+      (w) => [w.moduleId, w.category],
+      2
+    );
+
     const hasMatches =
       matchedModules.length > 0 ||
       matchedFiles.length > 0 ||
       matchedSymbols.length > 0 ||
       matchedCommits.length > 0 ||
       matchedDecisions.length > 0 ||
-      matchedUndocumented.length > 0;
+      matchedUndocumented.length > 0 ||
+      matchedWatchlist.length > 0;
 
     if (!hasMatches) {
       askCounter += 1;
@@ -582,15 +644,29 @@ export const codeDnaService = {
       })),
       ...matchedSymbols
         .filter((s) => !matchedFiles.some((f) => f.path === s.filePath))
-        .map((s) => ({
-          id: `ev-${s.id}`,
-          title: s.signature,
-          kind: 'file' as const,
-          reference: `${s.filePath}:${s.lineRange}`,
-          snippet: s.summary,
-          evidenceType: 'documented' as const,
-          href: `/architecture?module=${encodeURIComponent(s.moduleId)}`,
-        })),
+        .map((s) => {
+          const impactTarget = resolveImpactTargetForSymbol(s.name, s.id);
+          return {
+            id: `ev-${s.id}`,
+            title: s.signature,
+            kind: 'file' as const,
+            reference: `${s.filePath}:${s.lineRange}`,
+            snippet: s.summary,
+            evidenceType: 'documented' as const,
+            href: impactTarget
+              ? `/impact?target=${encodeURIComponent(impactTarget.id)}`
+              : `/architecture?module=${encodeURIComponent(s.moduleId)}`,
+          };
+        }),
+      ...matchedWatchlist.map((w) => ({
+        id: `ev-${w.id}`,
+        title: w.title,
+        kind: 'graph_inference' as const,
+        reference: `Watchlist (${w.severity.toUpperCase()}) · ${w.metric}`,
+        snippet: w.summary,
+        evidenceType: w.evidenceType,
+        href: w.href,
+      })),
       ...matchedModules.map((m) => ({
         id: `ev-${m.id}`,
         title: m.name,
@@ -613,6 +689,20 @@ export const codeDnaService = {
           href: `/architecture?module=${encodeURIComponent(m.id)}`,
         };
       }),
+      ...matchedSymbols
+        .filter((s) => !componentModuleIds.has(s.moduleId))
+        .map((s) => {
+          componentModuleIds.add(s.moduleId);
+          const impactTarget = resolveImpactTargetForSymbol(s.name, s.id);
+          return {
+            name: s.name,
+            moduleId: s.moduleId,
+            role: `${s.filePath}:${s.lineRange}`,
+            href: impactTarget
+              ? `/impact?target=${encodeURIComponent(impactTarget.id)}`
+              : `/architecture?module=${encodeURIComponent(s.moduleId)}`,
+          };
+        }),
       ...matchedFiles
         .filter((f) => !componentModuleIds.has(f.moduleId))
         .map((f) => {
@@ -624,14 +714,27 @@ export const codeDnaService = {
             href: `/architecture?module=${encodeURIComponent(f.moduleId)}`,
           };
         }),
+      ...matchedWatchlist
+        .filter((w) => !componentModuleIds.has(w.moduleId))
+        .map((w) => {
+          componentModuleIds.add(w.moduleId);
+          return {
+            name: w.moduleId,
+            moduleId: w.moduleId,
+            role: `${w.metric} (${w.severity})`,
+            href: w.href,
+          };
+        }),
     ];
+
+    const extractedTokens = Array.from(new Set([...exactPhrases, ...terms]));
 
     askCounter += 1;
     return {
       id: `ask-query-${askCounter}`,
       query: trimmed,
       createdAt: new Date().toISOString(),
-      conclusion: `Found ${matchedModules.length} module(s), ${matchedFiles.length + matchedSymbols.length} file/symbol match(es), ${matchedCommits.length} commit(s), and ${matchedDecisions.length} ADR(s) in the seeded acme/commerce-api repository matching "${trimmed}".`,
+      conclusion: `Found ${matchedModules.length} module(s), ${matchedFiles.length + matchedSymbols.length} file/symbol match(es), ${matchedCommits.length} commit(s), ${matchedDecisions.length} ADR(s), and ${matchedWatchlist.length} watchlist signal(s) in the seeded acme/commerce-api repository matching "${trimmed}".`,
       confidence:
         matchedDecisions.length > 0 || matchedCommits.length > 0 || matchedSymbols.length > 0
           ? 'Medium'
@@ -652,6 +755,14 @@ export const codeDnaService = {
               {
                 statement: `Indexed artifacts: ${[...matchedSymbols.map((s) => s.name), ...matchedFiles.map((f) => f.path)].join(', ')}.`,
                 evidenceType: 'documented' as const,
+              },
+            ]
+          : []),
+        ...(matchedWatchlist.length > 0
+          ? [
+              {
+                statement: `Watchlist risks flagged: ${matchedWatchlist.map((w) => w.title).join('; ')}.`,
+                evidenceType: 'inferred' as const,
               },
             ]
           : []),
@@ -677,8 +788,8 @@ export const codeDnaService = {
               ]),
       ],
       reasoningSteps: [
-        `Extracted search terms: ${terms.join(', ')}.`,
-        `Matched ${matchedModules.length} module(s), ${matchedFiles.length} file(s), ${matchedSymbols.length} symbol(s), ${matchedCommits.length} commit(s), ${matchedDecisions.length} ADR(s), and ${matchedUndocumented.length} inferred convention(s).`,
+        `Extracted search terms: ${extractedTokens.length > 0 ? extractedTokens.join(', ') : trimmed}.`,
+        `Matched ${matchedModules.length} module(s), ${matchedFiles.length} file(s), ${matchedSymbols.length} symbol(s), ${matchedCommits.length} commit(s), ${matchedDecisions.length} ADR(s), ${matchedUndocumented.length} inferred convention(s), and ${matchedWatchlist.length} watchlist signal(s).`,
       ],
       affectedComponents,
       evidence,
@@ -790,7 +901,7 @@ export const codeDnaService = {
       title: m.name,
       subtitle: `${m.language} · ${m.fileCount} files · ${m.owner ?? 'Unowned'}`,
       href: `/architecture?module=${encodeURIComponent(m.id)}`,
-      keywords: `${m.name} ${m.description} ${m.publicApis.join(' ')}`,
+      keywords: `${m.name} ${m.team} ${m.description} ${m.publicApis.join(' ')} ${m.databaseTables.join(' ')}`,
     }));
 
     const files: SearchHit[] = SEED_FILES.map((f) => ({
@@ -799,15 +910,11 @@ export const codeDnaService = {
       title: f.path,
       subtitle: `${f.language} · ${f.linesOfCode} LOC`,
       href: `/architecture?module=${encodeURIComponent(f.moduleId)}`,
-      keywords: `${f.path} ${f.summary}`,
+      keywords: `${f.path} ${f.owner ?? 'unowned'} ${f.summary}`,
     }));
 
     const symbols: SearchHit[] = SEED_SYMBOLS.map((s) => {
-      const impactTarget = IMPACT_TARGETS.find(
-        (t) =>
-          s.id === `sym-${t.id}` ||
-          t.symbolName.replace(/\(\)$/, '').toLowerCase() === s.name.toLowerCase()
-      );
+      const impactTarget = resolveImpactTargetForSymbol(s.name, s.id);
       return {
         id: s.id,
         kind: 'symbol',
@@ -845,7 +952,7 @@ export const codeDnaService = {
       title: `${c.shortSha} — ${c.title}`,
       subtitle: `${c.date} · ${c.author}`,
       href: `/timeline?commit=${encodeURIComponent(c.shortSha)}`,
-      keywords: `${c.shortSha} ${c.sha} ${c.title} ${c.message} ${c.affectedModules.join(' ')}`,
+      keywords: `${c.shortSha} ${c.sha} ${c.tag ?? ''} ${c.title} ${c.message} ${c.affectedModules.join(' ')}`,
     }));
 
     return [...pages, ...symbols, ...modules, ...files, ...decisions, ...commits];

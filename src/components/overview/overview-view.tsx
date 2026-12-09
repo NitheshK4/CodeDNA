@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -52,6 +52,8 @@ interface OverviewPayload {
   modules: ModuleRecord[];
   edges: GraphEdge[];
   recentCommits: CommitRecord[];
+  branchCommitCount: number;
+  branchMilestoneCount: number;
   watchlist: WatchlistItem[];
 }
 
@@ -60,19 +62,44 @@ export function OverviewView() {
   const [data, setData] = useState<OverviewPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showConfidenceDetails, setShowConfidenceDetails] = useState(false);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    codeDnaService
+      .getRepositoryOverview(branch)
+      .then((res) => {
+        if (mountedRef.current) {
+          setLoadError(null);
+          setData(res);
+        }
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          setLoadError('Failed to load repository overview snapshot.');
+        }
+      });
+  }, [branch]);
 
   useEffect(() => {
     let active = true;
     codeDnaService
       .getRepositoryOverview(branch)
       .then((res) => {
-        if (active) {
+        if (active && mountedRef.current) {
           setLoadError(null);
           setData(res);
         }
       })
       .catch(() => {
-        if (active) {
+        if (active && mountedRef.current) {
           setLoadError('Failed to load repository overview snapshot.');
         }
       });
@@ -105,8 +132,17 @@ export function OverviewView() {
 
   if (loadError && !data) {
     return (
-      <SurfaceCard className="p-6 text-center space-y-2">
-        <p className="text-sm font-medium text-rose-300">{loadError}</p>
+      <SurfaceCard className="p-6 text-center">
+        <div role="alert" className="space-y-3">
+          <p className="text-sm font-medium text-rose-300">{loadError}</p>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            Retry
+          </button>
+        </div>
       </SurfaceCard>
     );
   }
@@ -242,7 +278,8 @@ export function OverviewView() {
                 {repository.stats.commitsAnalyzed}
               </span>
               <span className="text-xs text-slate-400">
-                {recentCommits.filter((c) => c.isMilestone).length} auth milestone{recentCommits.filter((c) => c.isMilestone).length === 1 ? '' : 's'} in branch
+                {data.branchMilestoneCount} auth milestone
+                {data.branchMilestoneCount === 1 ? '' : 's'} in branch
               </span>
             </div>
             <div className="mt-2 flex items-center gap-1 text-[11px] text-indigo-300 opacity-85 group-hover:opacity-100">
@@ -391,7 +428,7 @@ export function OverviewView() {
             <Layers className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
           </div>
 
-          <div className="mt-4 h-[160px] w-full">
+          <div className="mt-4 h-[160px] w-full" aria-hidden="true">
             <ResponsiveContainer
               width="100%"
               height={160}
