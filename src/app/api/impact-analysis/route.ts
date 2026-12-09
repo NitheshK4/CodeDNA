@@ -8,6 +8,8 @@ const VALID_CHANGE_TYPES = new Set<ChangeType>([
   'modify_behavior',
 ]);
 
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -15,14 +17,14 @@ export async function POST(request: Request) {
   } catch {
     return Response.json(
       { error: 'Invalid JSON request body.' },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return Response.json(
       { error: 'Request body must be a JSON object.' },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -40,7 +42,7 @@ export async function POST(request: Request) {
         error: 'Unknown or missing "targetId".',
         availableTargets: IMPACT_TARGETS.map((target) => target.id),
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -53,10 +55,10 @@ export async function POST(request: Request) {
         error: 'Invalid "changeType".',
         allowedChangeTypes: [...VALID_CHANGE_TYPES],
       },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
   const analysis = computeImpactAnalysis(targetId, changeType as ChangeType);
-  return Response.json(analysis);
+  return Response.json(analysis, { headers: NO_STORE_HEADERS });
 }
