@@ -5,12 +5,15 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Activity,
+  AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   GitBranch,
   GraduationCap,
   History,
+  Info,
   LayoutDashboard,
   Menu,
   MessageSquareCode,
@@ -190,11 +193,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const desktopSidebarRef = useRef<HTMLElement>(null);
+  const mainWrapperRef = useRef<HTMLDivElement>(null);
   const wasMobileOpenRef = useRef(false);
 
   const closeMobileDrawer = React.useCallback(() => {
     setMobileNavOpen(false);
   }, [setMobileNavOpen]);
+
+  // Mark background page landmarks inert when the mobile drawer acts as a modal dialog
+  useEffect(() => {
+    const sidebar = desktopSidebarRef.current;
+    const main = mainWrapperRef.current;
+    if (sidebar) {
+      sidebar.inert = mobileNavOpen;
+    }
+    if (main) {
+      main.inert = mobileNavOpen;
+    }
+    return () => {
+      if (sidebar) {
+        sidebar.inert = false;
+      }
+      if (main) {
+        main.inert = false;
+      }
+    };
+  }, [mobileNavOpen]);
 
   // Manage mobile drawer focus, Escape key, and breakpoint resize auto-close
   useEffect(() => {
@@ -388,6 +413,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Desktop Left Sidebar */}
       <aside
+        ref={desktopSidebarRef}
         aria-label="Workspace sidebar"
         className={cn(
           'hidden shrink-0 border-r border-slate-800/80 transition-[width] duration-200 motion-reduce:transition-none lg:block',
@@ -413,7 +439,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation menu"
-            className="relative z-50 h-full w-64 overflow-y-auto border-r border-slate-800 bg-[#0c1017]"
+            className="relative z-50 h-full w-64 overflow-y-auto overscroll-contain border-r border-slate-800 bg-[#0c1017]"
           >
             {renderSidebarContent(true)}
           </aside>
@@ -421,7 +447,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div ref={mainWrapperRef} className="flex min-w-0 flex-1 flex-col">
         {/* Top Header */}
         <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0b0f16]/95 backdrop-blur-md">
           <div className="flex h-14 items-center justify-between gap-3 px-4 lg:px-6">
@@ -574,35 +600,66 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-atomic="false"
         className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
       >
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            onMouseEnter={() => pauseToastTimer(toast.id)}
-            onMouseLeave={() => resumeToastTimer(toast.id)}
-            onFocus={() => pauseToastTimer(toast.id)}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                resumeToastTimer(toast.id);
-              }
-            }}
-            className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border border-slate-700/80 bg-[#121822] p-3 shadow-xl"
-          >
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-100">{toast.title}</p>
-              {toast.description && (
-                <p className="mt-0.5 text-[11px] text-slate-400">{toast.description}</p>
+        {toasts.map((toast) => {
+          const variant = toast.variant ?? 'info';
+          const ToastIcon =
+            variant === 'success'
+              ? CheckCircle2
+              : variant === 'warning'
+                ? AlertTriangle
+                : Info;
+          const variantClasses =
+            variant === 'success'
+              ? 'border-emerald-500/45 bg-[#0e1918]'
+              : variant === 'warning'
+                ? 'border-amber-500/45 bg-[#19140e]'
+                : 'border-cyan-500/35 bg-[#111824]';
+          const iconColor =
+            variant === 'success'
+              ? 'text-emerald-400'
+              : variant === 'warning'
+                ? 'text-amber-400'
+                : 'text-cyan-400';
+
+          return (
+            <div
+              key={toast.id}
+              onMouseEnter={() => pauseToastTimer(toast.id)}
+              onMouseLeave={() => resumeToastTimer(toast.id)}
+              onFocus={() => pauseToastTimer(toast.id)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  resumeToastTimer(toast.id);
+                }
+              }}
+              className={cn(
+                'pointer-events-auto flex items-start justify-between gap-3 rounded-lg border p-3 shadow-xl',
+                variantClasses
               )}
-            </div>
-            <button
-              type="button"
-              onClick={() => dismissToast(toast.id)}
-              aria-label={`Dismiss notification: ${toast.title}`}
-              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        ))}
+              <div className="flex min-w-0 items-start gap-2.5">
+                <ToastIcon
+                  className={cn('mt-0.5 h-4 w-4 shrink-0', iconColor)}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-100">{toast.title}</p>
+                  {toast.description && (
+                    <p className="mt-0.5 text-[11px] text-slate-300">{toast.description}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label={`Dismiss notification: ${toast.title}`}
+                className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <CommandPalette />

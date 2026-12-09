@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { Database, RotateCcw, Server, ShieldCheck, X } from 'lucide-react';
 import { useApp } from '@/components/providers/app-context';
+import { useDialogLightDismiss } from '@/components/shell/use-dialog-light-dismiss';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DEMO_REPOSITORY } from '@/lib/data/repository';
 
@@ -16,49 +17,7 @@ export function SettingsDialog() {
   } = useApp();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (settingsOpen) {
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [settingsOpen]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = e.button === 0 && isOutside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (e.button === 0 && pressedOutside && isOutside(e)) {
-        setSettingsOpen(false);
-      }
-      pressedOutside = false;
-    };
-    const onClose = () => setSettingsOpen(false);
-
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    dialog.addEventListener('close', onClose);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-      dialog.removeEventListener('close', onClose);
-    };
-  }, [setSettingsOpen]);
+  useDialogLightDismiss(dialogRef, settingsOpen, setSettingsOpen);
 
   return (
     <dialog

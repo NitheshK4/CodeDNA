@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '@/components/providers/app-context';
+import { useDialogLightDismiss } from '@/components/shell/use-dialog-light-dismiss';
 import { codeDnaService, SearchHit } from '@/lib/services/codedna-service';
 import { cn } from '@/lib/utils';
 
@@ -60,79 +61,41 @@ export function CommandPalette() {
       // Show pages first plus key seeded anchors
       return index.slice(0, 12);
     }
-    return index
-      .filter(
-        (item) =>
-          item.title.toLowerCase().includes(q) ||
-          item.subtitle.toLowerCase().includes(q) ||
-          item.keywords.toLowerCase().includes(q)
-      )
-      .slice(0, 14);
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const scored: { item: SearchHit; score: number }[] = [];
+    for (const item of index) {
+      const titleLower = item.title.toLowerCase();
+      const subtitleLower = item.subtitle.toLowerCase();
+      const rawHaystack = `${titleLower} ${subtitleLower} ${item.keywords.toLowerCase()}`;
+      const normalizedHaystack = rawHaystack.replace(/[-_/]/g, ' ');
+      const matchesAll = tokens.every(
+        (tok) => rawHaystack.includes(tok) || normalizedHaystack.includes(tok)
+      );
+      if (!matchesAll) continue;
+
+      let score = 1;
+      if (titleLower === q) score += 12;
+      else if (titleLower.startsWith(q)) score += 8;
+      else if (titleLower.includes(q)) score += 5;
+      else if (tokens.every((tok) => titleLower.includes(tok))) score += 3;
+      if (item.kind === 'symbol' || item.kind === 'page') score += 1;
+      scored.push({ item, score });
+    }
+    return scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 14)
+      .map((entry) => entry.item);
   }, [index, query]);
 
   const activeIndex =
     results.length === 0 ? -1 : Math.min(selectedIndex, results.length - 1);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (commandPaletteOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-      const raf = window.requestAnimationFrame(() => {
-        inputRef.current?.focus();
-      });
-      return () => window.cancelAnimationFrame(raf);
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [commandPaletteOpen]);
+  useDialogLightDismiss(dialogRef, commandPaletteOpen, setCommandPaletteOpen, inputRef);
 
   useEffect(() => {
     if (!commandPaletteOpen || activeIndex < 0) return;
     optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, commandPaletteOpen]);
-
-  // Fallback light-dismiss for browsers without <dialog closedby="any">
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return (
-        e.clientX < r.left ||
-        e.clientX > r.right ||
-        e.clientY < r.top ||
-        e.clientY > r.bottom
-      );
-    };
-
-    const onDown = (e: PointerEvent) => {
-      pressedOutside = e.button === 0 && isOutside(e);
-    };
-    const onUp = (e: PointerEvent) => {
-      if (e.button === 0 && pressedOutside && isOutside(e)) {
-        setCommandPaletteOpen(false);
-      }
-      pressedOutside = false;
-    };
-    const onClose = () => {
-      setCommandPaletteOpen(false);
-    };
-
-    dialog.addEventListener('pointerdown', onDown);
-    dialog.addEventListener('pointerup', onUp);
-    dialog.addEventListener('close', onClose);
-    return () => {
-      dialog.removeEventListener('pointerdown', onDown);
-      dialog.removeEventListener('pointerup', onUp);
-      dialog.removeEventListener('close', onClose);
-    };
-  }, [setCommandPaletteOpen]);
 
   const navigateToHit = (hit: SearchHit) => {
     setCommandPaletteOpen(false);
@@ -155,6 +118,16 @@ export function CommandPalette() {
       setSelectedIndex((prev) =>
         results.length === 0 ? 0 : (prev - 1 + results.length) % results.length
       );
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setSelectedIndex(0);
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      setSelectedIndex(Math.max(0, results.length - 1));
       return;
     }
     if (event.key === 'Enter') {
